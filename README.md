@@ -49,6 +49,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/token` | the platform token | `Bearer` |
 | `internal/stream` | asking upstreams and answering clients within limits; read its package comment first | spread over the three servers |
 | `internal/artifacts` | the artifacts part; so far which paths it refuses, caches and answers itself, and the rewriting of tarball urls | `ArtifactPaths`, `PackumentRewriter` |
+| `internal/artifactstore` | the artifacts volume; its package comment is the format | `ArtifactStore`, `InventorySync.heldFiles` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
 
 ## Build and test
@@ -85,6 +86,18 @@ Everything not listed here is meant to be the same. A difference that is not her
 
 - A path with raw bytes beyond ASCII, which no client sends unescaped, is forwarded and never cached.
   The name Java gives such a file depends on the locale its binary was built with.
+
+**Artifacts volume**
+
+- Unfinished downloads and readiness probes that a killed process left behind are deleted after a
+  start, by the exact form of their names. Java kept them for ever.
+- A commit that fails leaves no temporary type file behind. Java left one.
+- Of two downloads of one file at once, the file and its type come from the same one.
+- The store itself refuses a path that is not in its shortest form (`/a/../b`, `/a//b`). Java's resolved
+  it. The proxy refuses such paths before, in both.
+- A cached file that turns out shorter than it was when its answer began ends that answer in an error.
+- Listing the held files is not broken off by a download that ends meanwhile. In Java that could cost
+  an inventory run.
 
 **Texts**
 
