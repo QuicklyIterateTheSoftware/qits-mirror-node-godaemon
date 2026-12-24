@@ -21,7 +21,7 @@ answer that went wrong ends in `stream.Fail` or `stream.Abort`. Never `http.Serv
 **A wrong listing deletes clones.** Whatever is odd about an answer in `internal/platform` fails the listing
 or makes its part not whole. Never decode a platform answer into a struct: Go matches field names in any
 case and turns null, missing and empty into one value. README, "When a mirror is deleted", is the full
-list; each case there has a test.
+list; each case there has a test. The same goes for `internal/inventory` and "When a cached file is deleted".
 
 **The runner's contract**: a part that cannot serve must be 503 on its readiness door, because the
 runner sends builds to whatever says 200. `/live` is 200 whatever the parts say.

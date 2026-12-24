@@ -14,8 +14,8 @@ other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its ow
 
 **Status: the parts are being ported.** Settings, `probe`, `--version`, logging, the platform token, the
 doors (`/live`, `/ready…`) and the shared streaming helpers are here. The images and the artifacts part are
-written, and so is all that keeps the git mirrors on disk current; none of it is wired in yet, and the git
-part's HTTP side is missing. A part that is on answers 503 and is never ready, so the runner routes nothing
+written, and so are the inventory sync of both and all that keeps the git mirrors on disk current; none of
+it is wired in yet, and the git part's HTTP side is missing. A part that is on answers 503 and is never ready, so the runner routes nothing
 to it.
 
 ## Running
@@ -54,6 +54,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/artifactstore` | the artifacts volume; its package comment is the format | `ArtifactStore`, `InventorySync.heldFiles` |
 | `internal/imagestore` | the image cache's disk; its package comment says how to answer a request from it | `ImageStore` |
 | `internal/images` | the images part: `Server` answers `/v2/`, `RegistryUpstream` is the way to the registry with login, redirects and retries | `ImageHttpServer`, `RegistryUpstream` |
+| `internal/inventory` | deletes from the two caches what qits-artifacts no longer has, at start and every six hours | `Inventory`, `InventorySync` |
 | `internal/platform` | which repositories exist, and which mirrors may be deleted | `ProjectsDirectory`, `Catalog`, `Repo` |
 | `internal/events` | the event stream | `EventFollower`, `SseParser`, `RepoEvent` |
 | `internal/gitsync` | when which mirror is cloned, fetched or removed, and the git part's readiness; its package comment has the wiring | `MirrorNode`, `SyncQueue` |
@@ -82,6 +83,30 @@ when it has no repository at all.
 An empty answer to a slug is asked again by the project's id, because the githost answers 200 and nothing
 for a project it does not know. Empty both times is still not whole: the mirrors of a project that was
 really emptied stay on disk until the project itself is gone, or has a repository again.
+
+## When a cached file is deleted
+
+The inventory sync reads two paged lists of qits-artifacts: its files, for the artifacts volume's
+`registry/`, and its image digests, for the image cache. What is held and not listed is deleted, except
+
+- a file put in place, or an image put in place or read, since the moment before the first page was asked
+  for,
+- what is being served or filled, and what the disk does not let go (both count as `in use`),
+- a `.md5`, `.sha1`, `.sha256` or `.sha512` whose file is listed, because qits-artifacts lists none,
+- hidden files, and everything in `mirror/`.
+
+**Nothing at all is deleted on a list's account**, and a WARN says why, when any of its pages
+
+- gives no answer, any status but 200 (after one new token on a 401), another type than
+  `application/json`, or an answer that breaks off, stalls for 60 s or is over 32 MiB,
+- is not one JSON object with an array of strings and a `next`, or has a field twice,
+- has an entry that this list cannot have: for a file anything but an unescaped path in its shortest form
+  under `/artifacts/`, for an image anything but a digest,
+- has an entry that was there before,
+- has a `next` that is not its last entry,
+
+when the list is empty, when it is over 500,000 entries, or when the cache cannot be listed. The two lists
+do not depend on each other, and a part that is off is not synced.
 
 ## Build and test
 
@@ -145,6 +170,18 @@ Everything not listed here is meant to be the same. A difference that is not her
 - Listing the held files is not broken off by a download that ends meanwhile. In Java that could cost
   an inventory run.
 
+**Inventory sync**: each of these deletes nothing where Java deleted every file that the odd list did
+not name, or ends a wait that Java did not.
+
+- An empty list. In Java it emptied the cache.
+- An entry that cannot be a file's path or a digest, such as an escaped path or a digest without its
+  `sha256:`. It would mean that the list's form has changed, and then no held file is found in it.
+- A `next` that is not the page's last entry, an empty page with a `next`, and an entry that is there twice.
+  Java refused only the cursor that was asked with, and could go round others 100,000 times.
+- A field that is there twice, bytes that are not UTF-8, and another type than `application/json`.
+- An answer that stalls for 60 s in its body, a page over 32 MiB, a list over 500,000 entries.
+- An INFO line more says how long each list is. A run that a stop breaks off logs nothing.
+
 **Repository listing**: each of these deletes less than Java does, or ends a wait that Java did not.
 
 - No project at all, a project without any repository, and a project or repository listed twice count as
@@ -201,7 +238,7 @@ Everything not listed here is meant to be the same. A difference that is not her
 
 - Log lines are `log/slog` text (`time=… level=INFO msg="…"`), like the Go runner's. The words of the
   messages are Java's. Secret-shaped spans are redacted.
-- The settings' line shows the inventory interval as `6h0m0s`, not `PT6H`.
+- The settings' line and the inventory sync's first line show the interval as `6h0m0s`, not `PT6H`.
 - What a refusal quotes from the platform's libraries is Go's wording: the detail after `is not a url:`,
   after `cannot listen on …`, `no answer from …`, `the upstream could not be reached:` and `the upstream
   failed:`.
