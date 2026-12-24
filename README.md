@@ -48,6 +48,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/doors` | `/live` and `/ready…` | `GitHttpServer.doors` |
 | `internal/token` | the platform token | `Bearer` |
 | `internal/stream` | asking upstreams and answering clients within limits; read its package comment first | spread over the three servers |
+| `internal/artifacts` | the artifacts part; so far which paths it refuses, caches and answers itself, and the rewriting of tarball urls | `ArtifactPaths`, `PackumentRewriter` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
 
 ## Build and test
@@ -79,6 +80,11 @@ Everything not listed here is meant to be the same. A difference that is not her
 - A 401 drops the token it was answered to, not one that another caller has fetched meanwhile.
 - The 30 s limit includes the answer's body, the answer may have 1 MiB, and a token is kept for a year
   at most.
+
+**Artifacts**
+
+- A path with raw bytes beyond ASCII, which no client sends unescaped, is forwarded and never cached.
+  The name Java gives such a file depends on the locale its binary was built with.
 
 **Texts**
 
