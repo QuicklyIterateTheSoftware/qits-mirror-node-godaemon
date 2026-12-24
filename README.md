@@ -48,6 +48,8 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/doors` | `/live` and `/ready…` | `GitHttpServer.doors` |
 | `internal/token` | the platform token | `Bearer` |
 | `internal/stream` | asking upstreams and answering clients within limits; read its package comment first | spread over the three servers |
+| `internal/imagestore` | the image cache's disk; its package comment says how to answer a request from it | `ImageStore` |
+| `internal/images` | so far the way to the registry: login, redirects, retries | `RegistryUpstream` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
 
 ## Build and test
@@ -100,3 +102,30 @@ Everything not listed here is meant to be the same. A difference that is not her
 - A listener that fails after it was bound ends the process with 1, so that docker starts it again.
 - The certificate authorities are the image's, read at run time. The Java binary carried its own.
 - An inventory interval over 292 years counts as 292 years.
+
+**Images**
+
+- An upstream that sends nothing for 60 s ends a fill. Java waited for ever, and with it every request
+  for that digest.
+- A fill always frees its digest. In Java an error that was not an `IOException`, or a full disk while
+  a tag's manifest was stored, left the digest blocked until the next start.
+- A manifest's media type is renamed into place. Java wrote it in place, and a disk that was full just
+  then left an empty type for good. A blank or unreadable type now counts as none, so that a request
+  for the manifest fetches it again.
+- When a blob cannot be put in place, the type that was written for it is deleted at once, not at the
+  next start.
+- What cannot be read for another reason than being gone stays in the index, so that its bytes count.
+- A media type that already lies beside a blob counts into its size from the fill on, not only after
+  the next start.
+- Entries with the same modification time at start are ordered by name. In Java their order was chance.
+- A `WWW-Authenticate` line may hold several challenges and escaped quotes. Java read the whole line as
+  one challenge, and none when `Bearer` was not the first.
+- A login challenge counts only from the registry's own origin. Java also answered that of a storage it
+  was redirected to, with the client's secret at the realm the storage named; the token could not have
+  been used there.
+- A redirect or a realm without a host is refused with a sentence, and a token that no header can carry
+  too. In Java they were unexpected errors, which left the digest blocked.
+- A redirect to `?query` alone keeps the whole path, as RFC 3986 says. Java dropped its last segment.
+- The token request's 30 s include the answer's body, the answer may have 1 MiB, and a token is kept
+  for a year at most.
+- Only the refused token is dropped, not one that another request has fetched meanwhile.
