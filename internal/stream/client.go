@@ -2,11 +2,9 @@ package stream
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 )
@@ -59,16 +57,24 @@ func seconds(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + " s"
 }
 
-// Do sends req through client within l. The caller closes the answer's body,
-// which it may do from another goroutine to end a read. The error never holds
-// the request's URL: a redirect's target carries a signature in its query.
+// Do sends req through client's transport within l; of the client itself it
+// uses nothing, so a redirect is always the answer. The caller closes the
+// answer's body, which it may do from another goroutine to end a read. The error
+// never holds the request's URL: a redirect's target carries a signature in its
+// query.
 func Do(client *http.Client, req *http.Request, l Limits) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(req.Context())
 	var head *time.Timer
 	if l.Head > 0 {
 		head = time.AfterFunc(l.Head, cancel)
 	}
-	resp, err := client.Do(req.WithContext(ctx))
+	// Not client.Do: it parses a redirect's Location even when it does not follow
+	// it, and quotes one it cannot parse, signature and all, in its error.
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	resp, err := transport.RoundTrip(req.WithContext(ctx))
 	// A Stop that comes too late means the context is cancelled, or about to be:
 	// an answer that arrived in that moment has a body that will break.
 	if head != nil && !head.Stop() {
@@ -83,10 +89,6 @@ func Do(client *http.Client, req *http.Request, l Limits) (*http.Response, error
 	}
 	if err != nil {
 		cancel()
-		var withURL *url.Error
-		if errors.As(err, &withURL) {
-			err = withURL.Err
-		}
 		return nil, err
 	}
 	resp.Body = &body{ReadCloser: resp.Body, cancel: cancel, idle: l.Idle}
