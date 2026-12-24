@@ -26,6 +26,10 @@ list; each case there has a test.
 **The runner's contract**: a part that cannot serve must be 503 on its readiness door, because the
 runner sends builds to whatever says 200. `/live` is 200 whatever the parts say.
 
+**git children** go through `gitstore.Runner.Run`, or `gitstore.Whole` for one that is streamed: the daemon
+is process 1 of its container, so what a child leaves behind stays. One mirror has one writer, the job of
+`gitsync.Queue`; `Store.Sync` and `Store.Remove` are called from nowhere else.
+
 **Secrets**: the client secret is a `logging.Secret`; a token is never logged, never in an error and
 never in a child's arguments. Errors about the token endpoint do not quote its answer.
 

@@ -152,6 +152,9 @@ func (p *Platform) Send(frame string) { p.frames <- frame }
 
 // Frame is an event as the platform sends it: its payload is JSON in a string.
 func Frame(name string, payload map[string]string) string {
+	if payload == nil {
+		payload = map[string]string{}
+	}
 	inner, _ := json.Marshal(payload)
 	outer, _ := json.Marshal(map[string]string{"name": name, "payload": string(inner)})
 	return string(outer)
