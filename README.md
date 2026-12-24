@@ -13,8 +13,9 @@ codes, paths and texts, and the same files on the same volumes, so that either c
 other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its own.
 
 **Status: the frame.** Settings, `probe`, `--version`, logging, the platform token, the doors
-(`/live`, `/ready…`) and the shared streaming helpers are here. The three parts are not: a part that is
-on answers 503 and is never ready, so the runner routes nothing to it.
+(`/live`, `/ready…`) and the shared streaming helpers are here. The artifacts part is written and not yet
+wired in; git and images are not here. A part that is on answers 503 and is never ready, so the runner
+routes nothing to it.
 
 ## Running
 
@@ -48,7 +49,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/doors` | `/live` and `/ready…` | `GitHttpServer.doors` |
 | `internal/token` | the platform token | `Bearer` |
 | `internal/stream` | asking upstreams and answering clients within limits; read its package comment first | spread over the three servers |
-| `internal/artifacts` | the artifacts part; so far which paths it refuses, caches and answers itself, and the rewriting of tarball urls | `ArtifactPaths`, `PackumentRewriter` |
+| `internal/artifacts` | the artifacts part: the proxy, which paths it refuses, caches and answers itself, and the rewriting of tarball urls | `ArtifactsProxy`, `ArtifactPaths`, `PackumentRewriter` |
 | `internal/artifactstore` | the artifacts volume; its package comment is the format | `ArtifactStore`, `InventorySync.heldFiles` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
 
@@ -84,8 +85,23 @@ Everything not listed here is meant to be the same. A difference that is not her
 
 **Artifacts**
 
-- A path with raw bytes beyond ASCII, which no client sends unescaped, is forwarded and never cached.
-  The name Java gives such a file depends on the locale its binary was built with.
+- A path with raw bytes beyond ASCII, which no client sends unescaped, is never cached. The name Java
+  gives such a file depends on the locale its binary was built with. Such bytes, in a path or a header,
+  are forwarded as they came; Java escaped them wrongly or sent question marks.
+- Whatever the cache's disk refuses, a waiting request is forwarded without storing, as long as nothing
+  was sent to it. Java did so only when the directory could not be made; a full disk, a name that is too
+  long or a file that cannot be read was a 502, although the upstream had the file.
+- A 200 is forwarded and not stored when it has a `Content-Encoding`, because the cache does not keep
+  that header, or when only the end of the connection says where it ends, because then a broken one
+  looks whole. Java stored both. qits-artifacts sends neither.
+- `Content-Encoding` is passed on, and such a JSON body is not searched for tarball urls. Java dropped the
+  header, so that the client could not read the body.
+- When a file's download is answered with another success than 200 and more than 64 KiB, each waiting
+  request is forwarded. Java cut the body at 64 KiB and sent it as a whole one. Refusals are still cut.
+- An upstream's answer without sense (a `Content-Length` that is no number, a 101) is always a 502.
+  On a forwarded request Java left the client waiting without an answer.
+- A connection that ends before the first byte of an answer is replaced once, as in Java; when it was a
+  kept one, `net/http` may already have done so, which makes three tries.
 
 **Artifacts volume**
 
@@ -105,12 +121,14 @@ Everything not listed here is meant to be the same. A difference that is not her
   messages are Java's. Secret-shaped spans are redacted.
 - The settings' line shows the inventory interval as `6h0m0s`, not `PT6H`.
 - What a refusal quotes from the platform's libraries is Go's wording: the detail after `is not a url:`,
-  after `cannot listen on …` and after `no answer from …`.
+  after `cannot listen on …`, `no answer from …`, `the upstream could not be reached:` and `the upstream
+  failed:`.
 - An error about an upstream never contains its URL.
 
 **HTTP**
 
-- Go's server answers a request it cannot parse (`%zz` in the path, no `Host`) with 400 by itself.
+- Go's server answers a request it cannot parse (`%zz` in the path, no `Host` or a malformed one) with
+  400 by itself. It takes a request line of any length up to 1 MiB; Java's answered 414 past 4 KiB.
 - It offers no upgrade from HTTP/1.1 to cleartext HTTP/2; such a client gets HTTP/1.1.
 - A 304 carries no `Content-Type` or `Content-Length`, a 204 no `Content-Length`.
 
