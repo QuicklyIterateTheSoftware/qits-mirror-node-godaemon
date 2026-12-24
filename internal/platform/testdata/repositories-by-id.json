@@ -1,0 +1,151 @@
+{
+  "repositories": [
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "contract-old-service",
+      "backupUrl": null,
+      "mainBranch": "main",
+      "archetype": "SERVICE",
+      "component": "contract-old",
+      "projectId": "00000000-0000-4000-8000-000000000002",
+      "lastBackup": null,
+      "cloneUrl": "https://githost.example.test/git/contract/contract-old-service",
+      "projectSlug": "contract",
+      "shortSlug": null,
+      "archived": false,
+      "archivedAt": null,
+      "configWarning": null,
+      "names": [
+        "contract-old-service"
+      ],
+      "namesRevision": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "contract-qits",
+      "backupUrl": null,
+      "mainBranch": "main",
+      "archetype": "PROJECT",
+      "component": null,
+      "projectId": "00000000-0000-4000-8000-000000000002",
+      "lastBackup": null,
+      "cloneUrl": "https://githost.example.test/git/contract/contract-qits",
+      "projectSlug": "contract",
+      "shortSlug": null,
+      "archived": false,
+      "archivedAt": null,
+      "configWarning": null,
+      "names": [
+        "contract-qits"
+      ],
+      "namesRevision": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "qits-ci-service",
+      "backupUrl": null,
+      "mainBranch": "main",
+      "archetype": "SERVICE",
+      "component": "qits-ci",
+      "projectId": "00000000-0000-4000-8000-000000000002",
+      "lastBackup": null,
+      "cloneUrl": "https://githost.example.test/git/contract/qits-ci-service",
+      "projectSlug": "contract",
+      "shortSlug": null,
+      "archived": false,
+      "archivedAt": null,
+      "configWarning": null,
+      "names": [
+        "qits-ci-service"
+      ],
+      "namesRevision": 1
+    }
+  ],
+  "entries": [
+    {
+      "repository": {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "name": "contract-old-service",
+        "backupUrl": null,
+        "mainBranch": "main",
+        "archetype": "SERVICE",
+        "component": "contract-old",
+        "projectId": "00000000-0000-4000-8000-000000000002",
+        "lastBackup": null,
+        "cloneUrl": "https://githost.example.test/git/contract/contract-old-service",
+        "projectSlug": "contract",
+        "shortSlug": null,
+        "archived": false,
+        "archivedAt": null,
+        "configWarning": null,
+        "names": [
+          "contract-old-service"
+        ],
+        "namesRevision": 1
+      },
+      "declared": false
+    },
+    {
+      "repository": {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "name": "contract-qits",
+        "backupUrl": null,
+        "mainBranch": "main",
+        "archetype": "PROJECT",
+        "component": null,
+        "projectId": "00000000-0000-4000-8000-000000000002",
+        "lastBackup": null,
+        "cloneUrl": "https://githost.example.test/git/contract/contract-qits",
+        "projectSlug": "contract",
+        "shortSlug": null,
+        "archived": false,
+        "archivedAt": null,
+        "configWarning": null,
+        "names": [
+          "contract-qits"
+        ],
+        "namesRevision": 1
+      },
+      "declared": true
+    },
+    {
+      "repository": {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "name": "qits-ci-service",
+        "backupUrl": null,
+        "mainBranch": "main",
+        "archetype": "SERVICE",
+        "component": "qits-ci",
+        "projectId": "00000000-0000-4000-8000-000000000002",
+        "lastBackup": null,
+        "cloneUrl": "https://githost.example.test/git/contract/qits-ci-service",
+        "projectSlug": "contract",
+        "shortSlug": null,
+        "archived": false,
+        "archivedAt": null,
+        "configWarning": null,
+        "names": [
+          "qits-ci-service"
+        ],
+        "namesRevision": 1
+      },
+      "declared": true
+    }
+  ],
+  "wrapper": {
+    "repositoryId": "00000000-0000-4000-8000-000000000005",
+    "repositoryName": "contract-qits",
+    "branch": "main",
+    "entries": [
+      {
+        "path": "components/qits-ci/qits-ci-service",
+        "name": "qits-ci-service",
+        "component": "qits-ci",
+        "url": "../qits-ci-service.git",
+        "branch": null,
+        "repositoryId": "00000000-0000-4000-8000-000000000003",
+        "repositoryName": "qits-ci-service"
+      }
+    ]
+  }
+}
