@@ -45,6 +45,19 @@ func TestARedirectIsAnsweredAndNotFollowed(t *testing.T) {
 	}
 }
 
+// http.Client would parse the target, fail, and quote it with its signature.
+func TestARedirectToWhatIsNoURLIsAnsweredToo(t *testing.T) {
+	const target = "https://e.example/%zz?signature=x"
+	url := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target)
+		w.WriteHeader(http.StatusFound)
+	})
+	resp := get(t, newClient(t), url, Limits{})
+	if resp.StatusCode != 302 || resp.Header.Get("Location") != target {
+		t.Fatal(resp.StatusCode, resp.Header)
+	}
+}
+
 func TestNoProxyIsUsed(t *testing.T) {
 	if NewClient(ConnectLimit).Transport.(*http.Transport).Proxy != nil {
 		t.Fatal("the client would read the proxy variables")
