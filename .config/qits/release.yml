@@ -1,0 +1,20 @@
+archetype: go-service
+
+artifacts:
+  # THE NODE MIRROR IS AN IMAGE, and only an image: the Go port of qits-mirror-node-daemon
+  # (qits-5049). The system runner starts a container from it on every node whose mirror is on;
+  # nothing deploys it, so there is no deployments.yml beside this file.
+  # It publishes under its OWN name, qits/qits-mirror-node-go, not the Java daemon's
+  # qits/qits-mirror-node: qits-maintenance bumps a pin to the newest version of an image name, so
+  # sharing the name would switch every node to the Go mirror at once.
+  # docker/Dockerfile's last stage is the image.
+  - type: docker
+    name: qits/qits-mirror-node-go
+    sbom: .sbom/sbom.json
+    build:
+      args:
+        QITS_VERSION: "${VERSION}"
+
+# NO `contracts:` YET. The three consumer pacts (qits-githost-goservice, qits-projects-goservice,
+# qits-artifacts-goservice) come with the calls they describe, in step G10 of qits-5049. Declaring
+# them before pacts/ holds them would promise pacts that do not exist.

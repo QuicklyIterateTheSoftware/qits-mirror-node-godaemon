@@ -1,0 +1,7 @@
+# This repository's qits configuration. It is read in-container per workspace from your branch's
+# checkout, so changing it is an ordinary commit.
+version: 1
+
+repository:
+  main-branch: main
+  archetype: DAEMON
