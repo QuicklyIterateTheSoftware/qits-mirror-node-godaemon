@@ -1,5 +1,6 @@
-// Package images is the image cache. This is its way out, RegistryUpstream; the
-// server in front of it is not ported yet. Java: RegistryUpstream.
+// Package images is the image cache: Server, the read-only registry API in front
+// of the platform's registry for the node's builders, and RegistryUpstream, its way
+// out. Java: ImageHttpServer, RegistryUpstream.
 package images
 
 import (

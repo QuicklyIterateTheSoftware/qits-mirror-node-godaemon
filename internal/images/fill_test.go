@@ -1,271 +1,505 @@
 package images
 
 import (
-	"bytes"
+	"bufio"
 	"context"
-	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/imagestore"
-	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/logging"
+	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/standin"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/stream"
 )
 
-// Store and upstream together, put together as imagestore's package comment says
-// a server must.
-
-func openStore(t *testing.T) (*imagestore.Store, string) {
-	t.Helper()
-	dir := t.TempDir()
-	s, err := imagestore.Open(dir, 1<<30, logging.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s, dir
-}
-
-// pull is one GET of a blob. client gets the bytes, as they arrive when teed.
-func pull(ctx, fills context.Context, s *imagestore.Store, u *RegistryUpstream, url, hex string, client io.Writer, teed bool) (int, error) {
-	defer s.Pin(hex)()
-	for range 2 {
-		if h, ok := s.Held(hex); ok {
-			s.Read(hex)
-			file, err := os.Open(h.File)
-			if err != nil {
-				return 502, err
-			}
-			defer func() { _ = file.Close() }()
-			_, err = stream.Copy(client, file)
-			return 200, err
-		}
-		fill, running, err := s.Begin(hex)
-		if err != nil {
-			return 502, err
-		}
-		if running != nil {
-			o, err := running.Wait(ctx, imagestore.WaitLimit)
-			if err != nil || !o.Held {
-				return o.Status, err
-			}
-			continue
-		}
-		defer fill.Abandon(502, "the cache failed")
-		resp, err := u.Send(fills, "GET", url, nil)
-		if err != nil {
-			fill.Abandon(502, "upstream failed: "+err.Error())
-			return 502, err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != 200 {
-			fill.Abandon(resp.StatusCode, "upstream refused")
-			return resp.StatusCode, nil
-		}
-		var to io.Writer = fill
-		if teed {
-			to = fill.Tee(client)
-		}
-		if _, err = stream.Copy(to, resp.Body); err != nil {
-			fill.Abandon(502, "the fill failed: "+err.Error())
-			return 502, err
-		}
-		if err := fill.Commit("", "registry.test"); err != nil {
-			return 502, err
-		}
-		if teed {
-			return 200, nil
-		}
-	}
-	return 502, errors.New("the fill left nothing held")
-}
-
-func wantNothingLeft(t *testing.T, dir string, held ...string) {
-	t.Helper()
-	for sub, want := range map[string]int{"tmp": 0, "blobs/sha256": len(held)} {
-		files, err := os.ReadDir(filepath.Join(dir, sub))
-		if err != nil || len(files) != want {
-			t.Fatalf("%s: %v %v", sub, files, err)
-		}
-	}
-}
-
-// Java: ImageCacheEndToEndTest.concurrentRequestsForOneDigestFillItOnce, without its HTTP server.
-func TestConcurrentRequestsForOneDigestFillItOnce(t *testing.T) {
-	g := newRegistry(t)
-	u, _ := upstream(t, nil, nil)
-	s, dir := openStore(t)
-	b := content(2 << 20)
-	path := "/v2/qits/app/blobs/sha256:" + hexOf(b)
-	release := make(chan struct{})
-	g.serve(path, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(b[:1<<20])
-		<-release
-		_, _ = w.Write(b[1<<20:])
-	})
-	type got struct {
-		body   bytes.Buffer
-		status int
-		err    error
-	}
-	results := make(chan *got, 6)
-	for range cap(results) {
-		go func() {
-			r := &got{}
-			r.status, r.err = pull(t.Context(), t.Context(), s, u, g.url+path, hexOf(b), &r.body, true)
-			results <- r
-		}()
-	}
-	close(release)
-	for range cap(results) {
-		if r := <-results; r.status != 200 || r.err != nil || !bytes.Equal(r.body.Bytes(), b) {
-			t.Fatal(r.status, r.err, r.body.Len())
-		}
-	}
-	// And a held one asks nothing more.
-	if status, err := pull(t.Context(), t.Context(), s, u, g.url+path, hexOf(b), io.Discard, true); status != 200 || err != nil {
-		t.Fatal(status, err)
-	}
-	if requests, mints := g.counts(); requests != 1 || mints != 1 {
-		t.Fatal(requests, mints)
-	}
-	wantNothingLeft(t, dir, hexOf(b))
-}
-
-// pipe is a client that reads a while and then leaves.
-type pipe struct {
-	first chan struct{}
-	left  chan struct{}
-	sent  int
-}
-
-func (p *pipe) Write(b []byte) (int, error) {
-	if p.sent == 0 {
-		close(p.first)
-	}
-	p.sent += len(b)
-	select {
-	case <-p.left:
-		return 0, errors.New("the client left")
-	default:
-		return len(b), nil
-	}
-}
+// What a fill does when something goes wrong, or somebody leaves. That no fill and
+// no pin stays behind is checked at the end of every test, by cache.close.
 
 func TestTheFillGoesOnWhenItsFirstClientLeaves(t *testing.T) {
-	g := newRegistry(t)
-	u, _ := upstream(t, nil, nil)
-	s, dir := openStore(t)
-	b := content(1 << 20)
-	path := "/v2/qits/app/blobs/sha256:" + hexOf(b)
-	client := &pipe{first: make(chan struct{}), left: make(chan struct{})}
-	request, leave := context.WithCancel(t.Context())
-	g.serve(path, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(b[:1000])
-		_ = http.NewResponseController(w).Flush()
-		select {
-		case <-client.left:
-		case <-time.After(patience):
-		}
-		_, _ = w.Write(b[1000:])
-	})
-	go func() {
-		<-client.first // it has bytes while the fill is running
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	for _, size := range []int{4 << 20, 4096} {
+		b := content(size)
+		half := newGate(b)
+		key := "a/blobs/" + standin.Digest(b)
+		g.Handle(key, half.serve)
+		request, leave := context.WithCancel(t.Context())
+		first := make(chan reply, 1)
+		go func() { first <- c.do(request, "GET", "/v2/r/"+key, nil) }()
+		within(t, half.reached, "the fill")
+		others := []<-chan reply{c.start("/v2/r/" + key), c.start("/v2/r/" + key)}
+		waiting(t, 2)
 		leave()
-		close(client.left)
-	}()
-	if status, err := pull(request, t.Context(), s, u, g.url+path, hexOf(b), client, true); status != 200 || err != nil {
-		t.Fatal(status, err)
+		if r := within(t, first, "the first client"); r.err == nil {
+			t.Fatal("it did not leave")
+		}
+		close(half.open)
+		for _, other := range others {
+			c.want(within(t, other, "another client"), 200, b)
+		}
+		if g.Count("GET", key) != 1 {
+			t.Fatal(g.Requests())
+		}
 	}
-	if client.sent == len(b) {
-		t.Error("the client that left was still written to")
-	}
-	var next bytes.Buffer
-	if _, err := pull(t.Context(), t.Context(), s, u, g.url+path, hexOf(b), &next, true); err != nil || !bytes.Equal(next.Bytes(), b) {
-		t.Fatal(err, next.Len())
-	}
-	if requests, _ := g.counts(); requests != 1 {
-		t.Fatal(requests)
-	}
-	wantNothingLeft(t, dir, hexOf(b))
 }
 
-func TestAFillThatDoesNotReachItsEndIsNotHeldAndCanBeRepeated(t *testing.T) {
-	b := content(300_000)
-	head := func(w http.ResponseWriter, n int) {
-		w.Header().Set("Content-Length", "300000")
-		_, _ = w.Write(b[:n])
-		_ = http.NewResponseController(w).Flush()
+func TestATagsManifestIsStoredWhenItsClientLeaves(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	b := content(5000)
+	half := newGate(b)
+	g.Handle("a/manifests/latest", half.serve)
+	request, leave := context.WithCancel(t.Context())
+	first := make(chan reply, 1)
+	go func() { first <- c.do(request, "GET", "/v2/r/a/manifests/latest", nil) }()
+	within(t, half.reached, "the upstream")
+	leave()
+	within(t, first, "the client")
+	close(half.open)
+	eventually(t, "the manifest is held", func() bool { return c.holds(standin.Digest(b)) })
+}
+
+func TestAWaiterThatLeavesOrIsLateLeavesTheFillAlone(t *testing.T) {
+	g := newStandIn(t)
+	b := content(2 << 20)
+	path := "/v2/r/a/blobs/" + standin.Digest(b)
+
+	c := startCache(t, g.URL(), options{})
+	half := newGate(b)
+	g.Handle(path[len("/v2/r/"):], half.serve)
+	first := c.start(path)
+	within(t, half.reached, "the fill")
+	request, leave := context.WithCancel(t.Context())
+	go c.do(request, "GET", path, nil)
+	waiting(t, 1)
+	leave()
+	waiting(t, 0)
+	close(half.open)
+	c.want(within(t, first, "the first client"), 200, b)
+
+	c = startCache(t, g.URL(), options{wait: 50 * time.Millisecond})
+	half = newGate(b)
+	g.Handle(path[len("/v2/r/"):], half.serve)
+	first = c.start(path)
+	within(t, half.reached, "the fill")
+	c.wantRefusal(c.get(path), 502, "UNKNOWN", "another request's fill did not end")
+	close(half.open)
+	c.want(within(t, first, "the first client"), 200, b)
+}
+
+// Every way a fill can end without its bytes. The client that led it and one that
+// waited hear of it, and the next request fills the digest again.
+func TestEveryEndOfAFillEndsIt(t *testing.T) {
+	manifests, blobs := "a/manifests/", "a/blobs/"
+	small, large := content(4096), content(2<<20)
+	announce := func(w http.ResponseWriter, size int) {
+		w.Header().Set("Content-Length", strconv.Itoa(size))
 	}
-	const silent = "the upstream falls silent"
-	for name, c := range map[string]struct {
-		answer func(stop context.CancelFunc) http.HandlerFunc
-		want   func(error) bool
+	type answer = func(w http.ResponseWriter, r *http.Request, c *cache)
+	const reset = 0
+	for _, x := range []struct {
+		name   string
+		kind   string
+		b      []byte
+		answer answer
+		leader int
+		code   string
+		waiter int
+		reason string // of the waiter's
 	}{
-		"the last byte is missing": {func(context.CancelFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, _ *http.Request) { head(w, len(b)-1); panic(http.ErrAbortHandler) }
-		}, func(err error) bool { return err != nil }},
-		"the last byte is missing and no length says so": {func(context.CancelFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(b[:len(b)-1]) }
-		}, func(err error) bool { var m *imagestore.MismatchError; return errors.As(err, &m) }},
-		silent: {func(context.CancelFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, r *http.Request) { head(w, 1000); <-r.Context().Done() }
-		}, func(err error) bool { var i *stream.IdleError; return errors.As(err, &i) }},
-		"the daemon stops": {func(stop context.CancelFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, r *http.Request) { head(w, 1000); stop(); <-r.Context().Done() }
-		}, func(err error) bool { return errors.Is(err, context.Canceled) }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			g := newRegistry(t)
-			clock := newTicking()
-			u, _ := upstream(t, clock, func(c *Config) {
-				if name == silent {
-					c.Limits = stream.Limits{Head: patience, Idle: 200 * time.Millisecond}
-				}
+		{"small, breaks off", blobs, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			announce(w, len(small))
+			_, _ = w.Write(small[1:])
+		}, 502, "UNKNOWN", 502, "the fill from 127.0.0.1 failed: unexpected EOF"},
+		{"large, breaks off", blobs, large, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			announce(w, len(large))
+			_, _ = w.Write(large[1:])
+		}, reset, "", 502, "the fill from 127.0.0.1 failed: unexpected EOF"},
+		{"large without a length, breaks off", blobs, large, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			_, _ = w.Write(large[1:])
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}, reset, "", 502, "the fill from 127.0.0.1 failed: unexpected EOF"},
+		{"small, silent", blobs, small, func(w http.ResponseWriter, r *http.Request, _ *cache) {
+			announce(w, len(small))
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		}, 502, "UNKNOWN", 502, "the fill from 127.0.0.1 failed: the upstream sent nothing for 0.4 s"},
+		{"large, silent", blobs, large, func(w http.ResponseWriter, r *http.Request, _ *cache) {
+			_, _ = w.Write(large[:1<<20])
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		}, reset, "", 502, "the fill from 127.0.0.1 failed: the upstream sent nothing for 0.4 s"},
+		{"small, wrong", blobs, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			announce(w, len(small)-1)
+			_, _ = w.Write(small[1:])
+		}, 502, "DIGEST_INVALID", 502, "upstream 127.0.0.1 answered bytes that are not " + standin.Digest(small)},
+		{"large, wrong", blobs, large, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			_, _ = w.Write(large[1:])
+		}, reset, "", 502, "upstream 127.0.0.1 answered bytes that are not " + standin.Digest(large)},
+		{"a manifest, wrong", manifests, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			_, _ = w.Write(small[1:])
+		}, 502, "DIGEST_INVALID", 502, "upstream 127.0.0.1 answered bytes that are not " + standin.Digest(small)},
+		{"a manifest that says it is too large", manifests, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			announce(w, MaxManifest+1)
+			_, _ = w.Write(make([]byte, 100))
+		}, 502, "MANIFEST_INVALID", 502, "a manifest over 8388608 bytes"},
+		{"a manifest that is too large", manifests, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			_, _ = w.Write(make([]byte, MaxManifest+1))
+		}, 502, "UNKNOWN", 502, "the fill from 127.0.0.1 failed: the answer is over 8388608 bytes"},
+		{"refused", blobs, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			w.WriteHeader(403)
+		}, 403, "DENIED", 403, "upstream 127.0.0.1 answered 403"},
+		{"not modified", manifests, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			w.WriteHeader(304)
+		}, 304, "", 304, ""},
+		{"a redirect to nowhere", blobs, small, func(w http.ResponseWriter, _ *http.Request, _ *cache) {
+			w.Header().Set("Location", "ftp://x/?signature=1")
+			w.WriteHeader(307)
+		}, 502, "UNKNOWN", 502, "upstream 127.0.0.1 failed: a redirect to a non-http location from 127.0.0.1"},
+		{"the daemon stops, small", blobs, small, func(w http.ResponseWriter, r *http.Request, c *cache) {
+			announce(w, len(small))
+			_, _ = w.Write(small[1:])
+			_ = http.NewResponseController(w).Flush()
+			c.Stop()
+			<-r.Context().Done()
+		}, 503, "UNKNOWN", 503, "the cache is stopping"},
+		{"the daemon stops, large", blobs, large, func(w http.ResponseWriter, r *http.Request, c *cache) {
+			announce(w, len(large))
+			_, _ = w.Write(large[1:])
+			_ = http.NewResponseController(w).Flush()
+			eventually(t, "the fill has bytes", func() bool {
+				files, _ := filepath.Glob(filepath.Join(c.dir, "tmp", "*.fill"))
+				info, err := os.Stat(files[0])
+				return err == nil && info.Size() > 0
 			})
-			s, dir := openStore(t)
-			path := "/v2/qits/app/blobs/sha256:" + hexOf(b)
-			fills, stop := context.WithCancel(t.Context())
-			defer stop()
-			g.serve(path, c.answer(stop))
-			status, err := pull(t.Context(), fills, s, u, g.url+path, hexOf(b), io.Discard, true)
-			if status != 502 || !c.want(err) {
-				t.Fatal(status, err)
+			c.Stop()
+			<-r.Context().Done()
+		}, reset, "", 503, "the cache is stopping"},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			g := newStandIn(t)
+			dir := t.TempDir()
+			limits := stream.Limits{Head: patience, Idle: patience}
+			if strings.HasSuffix(x.name, "silent") {
+				limits.Idle = 400 * time.Millisecond
 			}
-			if requests, _ := g.counts(); requests != 1 || len(clock.slept) != 0 {
-				t.Fatal("a body that broke off was repeated", requests)
+			c := startCache(t, g.URL(), options{dir: dir, limits: limits})
+			key := x.kind + standin.Digest(x.b)
+			begun, goOn := make(chan struct{}), make(chan struct{})
+			g.Handle(key, func(w http.ResponseWriter, r *http.Request) {
+				close(begun)
+				<-goOn
+				x.answer(w, r, c)
+			})
+			leader := c.start("/v2/r/" + key)
+			within(t, begun, "the fill")
+			waiter := c.start("/v2/r/" + key)
+			waiting(t, 1)
+			close(goOn)
+			led, waited := within(t, leader, "the leader"), within(t, waiter, "the waiter")
+			switch {
+			case x.leader == reset:
+				if led.err == nil {
+					t.Error("the leader's answer looks whole:", led.status, len(led.body))
+				}
+			case x.code == "":
+				c.want(led, x.leader, []byte{})
+			default:
+				if c.want(led, x.leader, nil); led.code() != x.code {
+					t.Error(string(led.body))
+				}
 			}
-			wantNothingLeft(t, dir)
-			g.serveBytes(path, b)
-			u, _ = upstream(t, nil, nil)
-			if status, err := pull(t.Context(), t.Context(), s, u, g.url+path, hexOf(b), io.Discard, false); status != 200 || err != nil {
-				t.Fatal(status, err)
+			if x.reason == "" {
+				c.want(waited, x.waiter, []byte{})
+			} else {
+				c.wantRefusal(waited, x.waiter, codeFor(x.waiter, x.kind == manifests), x.reason)
 			}
-			wantNothingLeft(t, dir, hexOf(b))
+			if c.holds(standin.Digest(x.b)) {
+				t.Error("held")
+			}
+			if c.ctx.Err() != nil {
+				c.wantRefusal(c.get("/v2/r/"+key), 503, "UNKNOWN", "the cache is stopping")
+				if c.WhyNotReady() == "" {
+					t.Error("ready")
+				}
+				c.close()
+				c = startCache(t, g.URL(), options{dir: dir})
+			}
+			g.Put(key, blobType, x.b)
+			c.want(c.get("/v2/r/"+key), 200, x.b)
 		})
 	}
 }
 
-// Java: ImageCacheEndToEndTest.bytesThatAreNotTheirDigestAreNeverStored, its blobs.
-func TestALyingUpstreamIsAskedAgainAndNothingIsHeld(t *testing.T) {
-	g := newRegistry(t)
-	u, _ := upstream(t, nil, nil)
-	s, dir := openStore(t)
-	hex := hexOf(content(4096))
-	g.serveBytes("/v2/a/blobs/sha256:"+hex, content(4096))
-	for range 2 {
-		var client bytes.Buffer
-		status, err := pull(t.Context(), t.Context(), s, u, g.url+"/v2/a/blobs/sha256:"+hex, hex, &client, false)
-		if status != 502 || err == nil || !strings.Contains(err.Error(), "not sha256:"+hex) || client.Len() != 0 {
-			t.Fatal(status, err, client.Len())
+// panicking is an answer whose first Write panics.
+type panicking struct{ http.ResponseWriter }
+
+func (p panicking) Write([]byte) (int, error)   { panic(http.ErrAbortHandler) }
+func (p panicking) Unwrap() http.ResponseWriter { return p.ResponseWriter }
+
+func TestAHandlerThatPanicsEndsItsFill(t *testing.T) {
+	g := newStandIn(t)
+	first := make(chan struct{}, 1)
+	first <- struct{}{}
+	c := startCache(t, g.URL(), options{around: func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-first:
+				w = panicking{w}
+			default:
+			}
+			next.ServeHTTP(w, r)
+		})
+	}})
+	b := content(2 << 20)
+	path := "/v2/r/a/blobs/" + g.Blob("a", b)
+	if r := c.get(path); r.err == nil {
+		t.Fatal(r.status)
+	}
+	c.running.Wait()
+	if c.holds(standin.Digest(b)) {
+		t.Fatal("held")
+	}
+	c.want(c.get(path), 200, b)
+}
+
+func TestADiskThatIsFullEndsTheFillAndServesNothingWrong(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	small, large, manifest := content(300_000), content(2<<20), content(400_000)
+	g.Put("a/manifests/latest", manifestType, manifest)
+	paths := []string{"/v2/r/a/blobs/" + g.Blob("a", small), "/v2/r/a/blobs/" + g.Blob("a", large), "/v2/r/a/manifests/latest"}
+
+	// The nearest to a full disk without one: no file of this process can grow
+	// beyond 200 000 bytes.
+	var before syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &before); err != nil {
+		t.Fatal(err)
+	}
+	full := before
+	full.Cur = 200_000
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &full); err != nil {
+		t.Fatal(err)
+	}
+	replies := []reply{c.get(paths[0]), c.get(paths[1]), c.get(paths[2])}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &before); err != nil {
+		t.Fatal(err)
+	}
+	c.wantRefusal(replies[0], 502, "UNKNOWN", "the fill from 127.0.0.1 failed")
+	if replies[1].err == nil {
+		t.Error("the large one looks whole")
+	}
+	if c.want(replies[2], 502, nil); !strings.Contains(string(replies[2].body), "the cache failed: ") {
+		t.Error(string(replies[2].body))
+	}
+	if held := c.store.HeldDigests(); len(held) != 0 {
+		t.Fatal(held)
+	}
+	for i, b := range [][]byte{small, large, manifest} {
+		c.want(c.get(paths[i]), 200, b)
+	}
+}
+
+func TestACacheThatCannotWriteAnswers502UntilItCan(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	b := content(100)
+	held := "/v2/r/a/blobs/" + g.Blob("a", content(200))
+	c.want(c.get(held), 200, nil)
+	g.Put("a/manifests/latest", manifestType, b)
+	paths := []string{"/v2/r/a/blobs/" + g.Blob("a", b), "/v2/r/a/manifests/latest"}
+	tmp := filepath.Join(c.dir, "tmp")
+	if err := os.Remove(tmp); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if r := c.get(path); r.status != 502 || !strings.Contains(string(r.body), "the cache failed: ") {
+			t.Error(r.status, string(r.body))
 		}
 	}
-	if requests, _ := g.counts(); requests != 2 {
-		t.Fatal(requests)
+	c.want(c.get(held), 200, nil)
+	c.want(c.get("/ready/images"), 503, []byte("not ready: "+c.dir+" is not writable\n"))
+	if err := os.Mkdir(tmp, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	wantNothingLeft(t, dir)
+	for _, path := range paths {
+		c.want(c.get(path), 200, b)
+	}
+}
+
+// slowClient asks for path, reads the first byte of the body, and no more.
+func slowClient(t *testing.T, c *cache, path string) *bufio.Reader {
+	t.Helper()
+	conn, err := net.Dial("tcp", c.listener.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(patience))
+	_ = conn.(*net.TCPConn).SetReadBuffer(32 * 1024)
+	_, _ = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: a\r\n\r\n", path)
+	r := bufio.NewReaderSize(conn, 16)
+	for line := ""; line != "\r\n"; {
+		if line, err = r.ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.ReadByte(); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestAFirstClientThatStopsReadingIsCutAtTheLimitAndTheFillGoesOn(t *testing.T) {
+	const limit = time.Second
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{writeLimit: limit})
+	b := content(12 << 20)
+	path := "/v2/r/a/blobs/" + g.Blob("a", b)
+	began := time.Now()
+	first := slowClient(t, c, path)
+	c.want(c.get(path), 200, b)
+	if took := time.Since(began); took < limit/2 {
+		t.Error("the fill did not wait for its first client:", took)
+	}
+	if n, err := io.Copy(io.Discard, first); err == nil || n >= int64(len(b))-1 {
+		t.Error("the first client was not cut", n, err)
+	}
+	// One that reads a held file goes the same way, and gives its pin back.
+	slowClient(t, c, path)
+	c.running.Wait()
+	if g.Count("GET", path[len("/v2/r/"):]) != 1 {
+		t.Error(g.Requests())
+	}
+}
+
+func TestAStopEndsAFillWhoseClientDoesNotRead(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	b := content(12 << 20)
+	path := "/v2/r/a/blobs/" + g.Blob("a", b)
+	slowClient(t, c, path)
+	c.start(path)
+	waiting(t, 1)
+	c.close() // long before the 10 minutes
+	if c.holds(standin.Digest(b)) {
+		t.Error("held")
+	}
+}
+
+func TestAStopEndsTheWayToTheRegistry(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	asked := make(chan struct{}, 9)
+	silent := func(_ http.ResponseWriter, r *http.Request) { asked <- struct{}{}; <-r.Context().Done() }
+	digest := standin.Digest(content(9))
+	g.Handle("a/blobs/"+digest, silent)
+	g.Handle("a/manifests/latest", silent)
+	var got []<-chan reply
+	for _, method := range []string{"GET", "HEAD"} {
+		for _, path := range []string{"/v2/r/a/blobs/" + digest, "/v2/r/a/manifests/latest"} {
+			r := make(chan reply, 1)
+			go func() { r <- c.do(t.Context(), method, path, nil) }()
+			within(t, asked, "the request")
+			got = append(got, r)
+		}
+	}
+	c.Stop()
+	for _, r := range got {
+		c.want(within(t, r, "an answer"), 503, nil)
+	}
+}
+
+// An entry over the whole limit is evicted by its own commit, unless somebody uses
+// it. Java: a blob that was teed was gone before those who waited for it had it.
+func TestWhatWasWaitedForIsNotEvictedBeforeItIsSent(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{maxBytes: 1000})
+	b := content(2 << 20)
+	half := newGate(b)
+	key := "a/blobs/" + standin.Digest(b)
+	g.Handle(key, half.serve)
+	pulls := []<-chan reply{c.start("/v2/r/" + key), c.start("/v2/r/" + key), c.start("/v2/r/" + key)}
+	waiting(t, 2)
+	close(half.open)
+	for _, pull := range pulls {
+		c.want(within(t, pull, "a pull"), 200, b)
+	}
+	c.running.Wait()
+	c.want(c.get("/v2/r/a/blobs/"+g.Blob("a", content(10))), 200, nil)
+	if c.holds(standin.Digest(b)) {
+		t.Error("the next fill did not evict it")
+	}
+}
+
+// Java's answer too: the one that waits does not begin a fill of its own.
+func TestAManifestThatWaitedForTheFillOfABlobGetsNothing(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	b := content(500)
+	digest := standin.Digest(b)
+	half := newGate(b)
+	g.Handle("a/blobs/"+digest, half.serve)
+	g.Put("a/manifests/"+digest, indexType+" ; charset=utf-8", b)
+	g.Put("a/manifests/latest", indexType, b)
+	blob := c.start("/v2/r/a/blobs/" + digest)
+	within(t, half.reached, "the fill")
+	manifest, tag := c.start("/v2/r/a/manifests/"+digest), c.start("/v2/r/a/manifests/latest")
+	waiting(t, 2)
+	close(half.open)
+	c.want(within(t, blob, "the blob"), 200, b)
+	c.wantRefusal(within(t, manifest, "the manifest"), 502, "UNKNOWN", "the fill of "+digest+" left nothing held")
+	// A tag has its bytes already.
+	r := within(t, tag, "the tag")
+	if c.want(r, 200, b); r.header.Get("Content-Type") != indexType {
+		t.Error(r.header)
+	}
+
+	// The next one fills it again, for its type. The blob stays one.
+	for range 2 {
+		r := c.get("/v2/r/a/manifests/" + digest)
+		if c.want(r, 200, b); r.header.Get("Content-Type") != indexType {
+			t.Error(r.header)
+		}
+	}
+	c.want(c.get("/v2/r/a/blobs/"+digest), 200, b)
+	if g.Count("GET", "a/manifests/"+digest) != 1 || g.Count("GET", "a/blobs/"+digest) != 1 {
+		t.Error(g.Requests())
+	}
+}
+
+func TestADigestBelongsToEveryRepository(t *testing.T) {
+	g := newStandIn(t)
+	c := startCache(t, g.URL(), options{})
+	b := content(3000)
+	digest := standin.Digest(b)
+	refusing, goOn := make(chan struct{}), make(chan struct{})
+	g.Handle("a/blobs/"+digest, func(w http.ResponseWriter, _ *http.Request) {
+		close(refusing)
+		<-goOn
+		w.WriteHeader(404)
+	})
+	g.Blob("b", b)
+	first := c.start("/v2/r/a/blobs/" + digest)
+	within(t, refusing, "the fill")
+	second := c.start("/v2/r/b/blobs/" + digest)
+	waiting(t, 1)
+	close(goOn)
+	// The second gets the first's refusal, though its own repository has the blob.
+	for _, r := range []<-chan reply{first, second} {
+		c.wantRefusal(within(t, r, "a refusal"), 404, "BLOB_UNKNOWN", "upstream 127.0.0.1 answered 404")
+	}
+	c.want(c.get("/v2/r/b/blobs/"+digest), 200, b)
+	c.want(c.get("/v2/r/a/blobs/"+digest), 200, b)
+	if g.Count("GET", "a/blobs/"+digest) != 1 {
+		t.Error(g.Requests())
+	}
 }
