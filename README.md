@@ -104,7 +104,8 @@ The inventory sync reads two paged lists of qits-artifacts: its files, for the a
   `application/json`, or an answer that breaks off, stalls for 60 s or is over 32 MiB,
 - is not one JSON object with an array of strings and a `next`, or has a field twice,
 - has an entry that this list cannot have: for a file anything but an unescaped path in its shortest form
-  under `/artifacts/`, for an image anything but a digest,
+  under `/artifacts/`, for an image anything but a digest. A `%` followed by two hex digits counts as an
+  escape; any other `%` is part of the name,
 - has an entry that was there before,
 - has a `next` that is not its last entry,
 

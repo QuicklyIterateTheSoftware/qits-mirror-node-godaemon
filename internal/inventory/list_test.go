@@ -76,6 +76,20 @@ func TestAnOddListDeletesNothing(t *testing.T) {
 	}
 }
 
+// qits-artifacts decodes the path of a Maven PUT and lists the file as it is stored.
+func TestAPercentSignInANameIsNotOdd(t *testing.T) {
+	for _, name := range []string{"100%.jar", "a%b.jar", "%zz.jar", "%4", "50%-off%.jar"} {
+		w := newWorld(t)
+		gone, kept := w.cached(goneJar, old), w.cached(jar, old)
+		w.answers(files, 200, `{"paths":["`+jar+`","/artifacts/maven/maven/x/`+name+`"],"next":null}`)
+		w.syncRegistry()
+		w.stays(kept)
+		if _, err := os.Stat(gone); err == nil {
+			t.Errorf("%s stopped the clean-up: %s", name, w.log)
+		}
+	}
+}
+
 func TestAnOddDigestDeletesNothing(t *testing.T) {
 	for _, odd := range []string{
 		"", hexOf("a"), "sha256:", "sha256:" + hexOf("A"), "sha256:" + hexOf("a")[1:], "sha256:" + hexOf("a") + "0",

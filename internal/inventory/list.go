@@ -47,11 +47,14 @@ var (
 )
 
 // oddPath: the list names files as a client asks for them, but never escaped. In
-// any other form no held file would be found in it, and all would be deleted.
+// any other form no held file would be found in it, and all would be deleted. A
+// "%" alone is no escape: a Maven file may have one in its name.
 func oddPath(entry string) bool {
 	return !strings.HasPrefix(entry, "/artifacts/") || path.Clean(entry) != entry ||
-		strings.ContainsAny(entry, "%\\\x00")
+		strings.ContainsAny(entry, "\\\x00") || escape.MatchString(entry)
 }
+
+var escape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 // An image may name layers by the longer digests. The cache holds none of those.
 var listedDigest = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})$`)
