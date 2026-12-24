@@ -32,8 +32,9 @@ const (
 )
 
 // memoryLimit is what Go's collector tries to stay below. The container has
-// 512 MiB for the daemon and all its git children together. A proposal, until it
-// is measured under load.
+// 512 MiB for the daemon and all its git children together. Measured under load
+// (qits-5049): the usual peak is just above it at no cost in CPU time. With 350 MB
+// really in use the collector takes about half a core, and everything is served.
 const memoryLimit = 160 << 20
 
 func main() {

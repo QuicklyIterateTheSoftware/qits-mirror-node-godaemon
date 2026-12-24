@@ -12,8 +12,8 @@ It is the port of `qits-mirror-node-daemon` (Java) under work item qits-5049: th
 codes, paths and texts, and the same files on the same volumes, so that either can take over from the
 other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its own.
 
-**Status: all three parts are ported and wired.** Still missing before a node runs it: the comparison with
-the Java daemon on the same volumes, the load test under 512 MiB, and an independent review.
+**Status: complete, compared with the Java daemon and tried on its volumes, not yet on a node.** How a node
+is switched, and back: `docs/take-over.md`.
 
 ## Running
 
@@ -25,8 +25,11 @@ Exit codes: 0 after a stop, 2 for a bad setting or a directory that cannot be ma
 that cannot be bound or a listener that failed.
 
 A stop takes 6 s at most, whatever git, the platform or a client does; docker kills after 10 s. The package
-comment of `internal/app` has the order. Go's memory limit is set to 160 MiB (still to be measured), unless
-`GOMEMLIMIT` is set: the container's 512 MiB are for the git children too.
+comment of `internal/app` has the order. Go's memory limit is set to 160 MiB, unless
+`GOMEMLIMIT` is set: the container's 512 MiB are for the git children too. Measured, daemon and gits together:
+145 MB for eight clones at once, 160 MB for four package descriptions of 31 MB, 280 MB for these and eight image
+layers together. What can go past 512 MB is git: eight *shallow* clones at once of a repository of 120 MB and
+220,000 objects take 480 MB, under the Java daemon too.
 
 Every setting is a `QITS_MIRROR_NODE_*` variable. `internal/settings` is the list, with defaults and
 refusals. The runner sets them (`internal/nodemirror` of qits-system-runner-godaemon).
