@@ -12,9 +12,10 @@ It is the port of `qits-mirror-node-daemon` (Java) under work item qits-5049: th
 codes, paths and texts, and the same files on the same volumes, so that either can take over from the
 other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its own.
 
-**Status: the frame.** Settings, `probe`, `--version`, logging, the platform token, the doors
-(`/live`, `/ready…`) and the shared streaming helpers are here. The three parts are not: a part that is
-on answers 503 and is never ready, so the runner routes nothing to it.
+**Status: the frame, and what the git part builds on.** Settings, `probe`, `--version`, logging, the
+platform token, the doors (`/live`, `/ready…`) and the shared streaming helpers are here, and the
+repository listing, the event stream and the sync queue, which nothing uses yet. The three parts are not:
+a part that is on answers 503 and is never ready, so the runner routes nothing to it.
 
 ## Running
 
@@ -48,7 +49,30 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/doors` | `/live` and `/ready…` | `GitHttpServer.doors` |
 | `internal/token` | the platform token | `Bearer` |
 | `internal/stream` | asking upstreams and answering clients within limits; read its package comment first | spread over the three servers |
+| `internal/platform` | which repositories exist, and which mirrors may be deleted | `ProjectsDirectory`, `Catalog`, `Repo` |
+| `internal/events` | the event stream | `EventFollower`, `SseParser`, `RepoEvent` |
+| `internal/gitsync` | the queue of syncs and removals | `SyncQueue` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
+
+## When a mirror is deleted
+
+The listing is the projects from qits-projects and each project's repositories from the githost. A mirror
+on disk is deleted when the listing no longer names it, and only when the part of the listing that would
+name it is whole: its project's repositories, or the projects when its project is not among them.
+
+**The whole listing fails, and is read again,** when any of its requests gives no answer, any status but
+200 (after one new token on a 401), an answer that breaks off, stalls or is too large, anything but one
+JSON object, or no `entries` array in it.
+
+**The projects are not whole** when there are none, when an entry has no `project` object or an id that is
+no path segment (the entry is skipped), or when an id or a slug is there twice.
+
+**A project's repositories are not whole** when an entry has no `repository` object, no id or a name that
+is no path segment (the entry is skipped), when a repository's id or name is there twice (an id also
+across projects, then for both), when the project is listed twice and one of its answers is not whole, or
+when the answer is empty and the project has no usable slug.
+
+An empty answer to a slug is asked again by the project's id. Empty both times is whole.
 
 ## Build and test
 
@@ -80,6 +104,28 @@ Everything not listed here is meant to be the same. A difference that is not her
 - The 30 s limit includes the answer's body, the answer may have 1 MiB, and a token is kept for a year
   at most.
 
+**Repository listing**: each of these deletes less than Java does, or ends a wait that Java did not.
+
+- No project at all, a project or repository listed twice, and an empty answer for a project without a
+  usable slug (it cannot be asked twice) count as not whole. Java took them for whole. The first would
+  have deleted every mirror of the node.
+- An id or a name that is a JSON number, boolean, object or array makes its row odd. Java took its text.
+- An answer that stalls for 60 s in its body fails the listing; Java's 60 s ended with the headers, and
+  the listing then never came back. One over 32 MiB fails it too.
+- JSON with comments in it is not read.
+
+**Event stream**
+
+- The 60 s of silence are counted while the mirror waits for bytes, and any byte ends them. Java counted
+  whole lines, also while it handled a frame, and looked every 15 s only.
+- A frame over 8 MiB drops the stream. The reconnect fetches everything, so nothing is missed.
+- A stop also ends a request that still waits for the stream's headers.
+
+**Sync queue**
+
+- A job that fails in a way nobody expected (a panic) is logged; Java dropped it without a word.
+- What is asked after the stop is ignored; Java threw an exception at the caller.
+
 **Texts**
 
 - Log lines are `log/slog` text (`time=… level=INFO msg="…"`), like the Go runner's. The words of the
@@ -87,7 +133,8 @@ Everything not listed here is meant to be the same. A difference that is not her
 - The settings' line shows the inventory interval as `6h0m0s`, not `PT6H`.
 - What a refusal quotes from the platform's libraries is Go's wording: the detail after `is not a url:`,
   after `cannot listen on …` and after `no answer from …`.
-- An error about an upstream never contains its URL.
+- An error about an upstream never contains its URL, except the listing's: they name the door that was
+  asked, as Java's do.
 
 **HTTP**
 
