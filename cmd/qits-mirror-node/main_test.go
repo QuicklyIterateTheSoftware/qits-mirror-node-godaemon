@@ -1,15 +1,30 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"math"
 	"net"
 	"os"
+	"os/exec"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/settings"
 )
+
+// TestMain is the daemon itself when a test starts this binary again.
+func TestMain(m *testing.M) {
+	if os.Getenv("MIRROR_UNDER_TEST") != "" {
+		main()
+	}
+	os.Exit(m.Run())
+}
 
 func execute(ctx context.Context, env map[string]string, args ...string) (int, string) {
 	var out strings.Builder
@@ -72,14 +87,84 @@ func TestBadSettingsExitTwoWithOneSentence(t *testing.T) {
 }
 
 func TestADirectoryThatCannotBeMadeExitsTwo(t *testing.T) {
-	env := imagesOnly(t, 1)
-	file := env[settings.ImagesDir] + "/file"
+	file := t.TempDir() + "/file"
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env[settings.ImagesDir] = file + "/images"
-	if code, out := execute(t.Context(), env); code != 2 || !strings.Contains(out, "the images directory "+file+"/images cannot be opened (") {
-		t.Fatal(code, out)
+	for name, says := range map[string]string{
+		settings.DataDir:      "the data directory " + file + "/x cannot be created (",
+		settings.ArtifactsDir: "the artifacts directory " + file + "/x cannot be created (",
+		settings.ImagesDir:    "the images directory " + file + "/x cannot be opened (",
+	} {
+		env := everything(t)
+		env[name] = file + "/x"
+		if code, out := execute(t.Context(), env); code != 2 || !strings.Contains(out, "qits-mirror-node cannot start: "+says) {
+			t.Error(name, code, out)
+		}
+	}
+}
+
+// everything has all three parts on, and a platform that refuses every connection.
+func everything(t *testing.T) map[string]string {
+	env := imagesOnly(t, freePort(t))
+	for name, value := range map[string]string{settings.Git: "true", settings.Artifacts: "true",
+		settings.DataDir: t.TempDir(), settings.ArtifactsDir: t.TempDir(),
+		settings.BindAddress: "127.0.0.1", settings.Port: strconv.Itoa(freePort(t)),
+		settings.GithostURL: "http://127.0.0.1:1/git", settings.EventsURL: "http://127.0.0.1:1", settings.ProjectsURL: "http://127.0.0.1:1",
+	} {
+		env[name] = value
+	}
+	return env
+}
+
+// Java has no such test: Quarkus takes the signal there.
+func TestASigtermEndsTheProcessWithZero(t *testing.T) {
+	daemon := exec.CommandContext(t.Context(), os.Args[0])
+	daemon.Env = []string{"MIRROR_UNDER_TEST=yes", "PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	for name, value := range everything(t) {
+		daemon.Env = append(daemon.Env, name+"="+value)
+	}
+	out, err := daemon.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines, said := bufio.NewScanner(out), ""
+	for lines.Scan() {
+		said += lines.Text() + "\n"
+		if strings.Contains(lines.Text(), "the repository listing could not be read") { // it runs
+			break
+		}
+	}
+	began := time.Now()
+	if err := daemon.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	rest, _ := io.ReadAll(out)
+	if err := daemon.Wait(); err != nil || !strings.Contains(string(rest), "qits-mirror-node stopped") {
+		t.Fatalf("%v\n%s%s", err, said, rest)
+	}
+	t.Logf("the stop took %d ms", time.Since(began).Milliseconds())
+}
+
+func TestTheMemoryLimitIsSetUnlessTheEnvironmentHasOne(t *testing.T) {
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(math.MaxInt64))
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, c := range []struct {
+		environment string
+		want        int64
+	}{{"200MiB", math.MaxInt64}, {"", memoryLimit}} {
+		env := imagesOnly(t, freePort(t))
+		env["GOMEMLIMIT"] = c.environment
+		if code, out := execute(stopped, env); code != 0 {
+			t.Fatal(code, out)
+		}
+		if limit := debug.SetMemoryLimit(-1); limit != c.want {
+			t.Errorf("GOMEMLIMIT=%q: the limit is %d, not %d", c.environment, limit, c.want)
+		}
 	}
 }
 

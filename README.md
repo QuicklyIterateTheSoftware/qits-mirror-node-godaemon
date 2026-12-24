@@ -12,11 +12,8 @@ It is the port of `qits-mirror-node-daemon` (Java) under work item qits-5049: th
 codes, paths and texts, and the same files on the same volumes, so that either can take over from the
 other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its own.
 
-**Status: the parts are being ported.** Settings, `probe`, `--version`, logging, the platform token, the
-doors (`/live`, `/ready…`) and the shared streaming helpers are here. The images and the artifacts part are
-written, and so are the inventory sync of both and the git part: what keeps its mirrors on disk current, and
-its HTTP side. None of it is wired in yet. A part that is on answers 503 and is never ready, so the runner routes nothing
-to it.
+**Status: all three parts are ported and wired.** Still missing before a node runs it: the comparison with
+the Java daemon on the same volumes, the load test under 512 MiB, and an independent review.
 
 ## Running
 
@@ -24,8 +21,12 @@ to it.
     qits-mirror-node probe      asks this container's own /live; 0 on a 200, else 1 (the HEALTHCHECK)
     qits-mirror-node --version  qits-mirror-node <version>
 
-Exit codes: 0 after a stop, 2 for a bad setting or a directory that cannot be made, 1 for a port that
-cannot be bound.
+Exit codes: 0 after a stop, 2 for a bad setting or a directory that cannot be made or read, 1 for a port
+that cannot be bound or a listener that failed.
+
+A stop takes 6 s at most, whatever git, the platform or a client does; docker kills after 10 s. The package
+comment of `internal/app` has the order. Go's memory limit is set to 160 MiB (still to be measured), unless
+`GOMEMLIMIT` is set: the container's 512 MiB are for the git children too.
 
 Every setting is a `QITS_MIRROR_NODE_*` variable. `internal/settings` is the list, with defaults and
 refusals. The runner sets them (`internal/nodemirror` of qits-system-runner-godaemon).
@@ -44,7 +45,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | Package | What | Java |
 |---|---|---|
 | `cmd/qits-mirror-node` | arguments and exit codes | `Main` |
-| `internal/app` | directories, listeners, which part answers what | `Main.run`, `GitHttpServer.onRequest` |
+| `internal/app` | the wiring: directories, listeners, which part answers what, the order of start and stop | `Main.run`, `GitHttpServer.onRequest` |
 | `internal/settings` | the environment | `MirrorNodeSettings` |
 | `internal/probe` | the health check | `Probe` |
 | `internal/doors` | `/live` and `/ready…` | `GitHttpServer.doors` |
@@ -276,6 +277,11 @@ not name, or ends a wait that Java did not.
 
 **Process**
 
+- A stop waits, within its 6 s, until git, the downloads and the inventory sync have ended. Java waited for
+  the event stream alone, up to 5 s, and its git children were killed with the container. Whoever still
+  waits for a file or for git is told that the mirror is stopping.
+- The first token and the housekeeping of the artifacts volume begin after the listeners are up, not
+  before.
 - A listener that fails after it was bound ends the process with 1, so that docker starts it again.
 - The certificate authorities are the image's, read at run time. The Java binary carried its own.
 - An inventory interval over 292 years counts as 292 years.

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/app"
@@ -29,6 +30,11 @@ const (
 	cannotListen  = 1 // docker's restart policy tries again
 	misconfigured = 2 // a setting or a directory
 )
+
+// memoryLimit is what Go's collector tries to stay below. The container has
+// 512 MiB for the daemon and all its git children together. A proposal, until it
+// is measured under load.
+const memoryLimit = 160 << 20
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -50,6 +56,9 @@ func run(ctx context.Context, args []string, env settings.Env, out io.Writer) in
 	if err != nil {
 		log.Error(fmt.Sprintf("%s cannot start: %v. Exiting.", buildinfo.Name, err))
 		return misconfigured
+	}
+	if env("GOMEMLIMIT") == "" { // else the runtime has taken that one
+		debug.SetMemoryLimit(memoryLimit)
 	}
 	mirror, err := app.New(s, log)
 	if err != nil {

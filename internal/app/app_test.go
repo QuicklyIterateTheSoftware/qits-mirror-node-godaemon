@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,16 +18,28 @@ import (
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/logging"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/probe"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/settings"
+	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/standin"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/stream"
 )
 
 // some are settings with the named parts on, ports that the kernel picks and
-// directories of the test's own.
+// directories of the test's own. The platform takes every connection and never
+// answers.
 func some(t *testing.T, parts ...string) settings.Settings {
 	t.Helper()
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	origin := "http://" + silent.Addr().String()
 	dir := t.TempDir()
-	s := settings.Settings{BindAddress: "127.0.0.1", ImagesBindAddress: "127.0.0.1", RegistryURL: "http://registry.invalid",
-		DataDir: dir + "/a/data", ArtifactsDir: dir + "/b/artifacts", ImagesDir: dir + "/c/images"}
+	s := settings.Settings{BindAddress: "127.0.0.1", ImagesBindAddress: "127.0.0.1",
+		ClientID: standin.RegistryClientID, ClientSecret: standin.RegistryClientSecret, Audience: settings.DefaultAudience,
+		TokenURL: origin + "/idp/token", GithostURL: origin + "/git", ProjectsURL: origin, EventsURL: origin, RegistryURL: origin,
+		DataDir: dir + "/a/data", ArtifactsDir: dir + "/b/artifacts", ImagesDir: dir + "/c/images",
+		ArtifactsMirrorMaxBytes: 1 << 30, ImagesMaxBytes: 1 << 30, SyncParallelism: settings.DefaultSyncParallelism,
+		InventoryInterval: time.Hour}
 	for _, part := range parts {
 		switch part {
 		case "git":
@@ -46,28 +59,30 @@ func start(t *testing.T, s settings.Settings) (addresses []string, stop func() e
 	if err != nil {
 		t.Fatal(err)
 	}
+	stop = running(t, a)
+	return a.Addresses(), stop
+}
+
+// running runs a until stop, or the test's end.
+func running(t *testing.T, a *App) (stop func() error) {
+	t.Helper()
 	if err := a.Listen(); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
 	go func() { ended <- a.Run(ctx) }()
-	var result error
-	stopped := false
-	stop = func() error {
-		if !stopped {
-			stopped = true
-			cancel()
-			select {
-			case result = <-ended:
-			case <-time.After(20 * time.Second):
-				t.Fatal("the mirror did not stop")
-			}
+	stop = sync.OnceValue(func() error {
+		cancel()
+		select {
+		case err := <-ended:
+			return err
+		case <-time.After(20 * time.Second):
+			return errors.New("the mirror did not stop")
 		}
-		return result
-	}
+	})
 	t.Cleanup(func() { _ = stop() })
-	return a.Addresses(), stop
+	return stop
 }
 
 func ask(t *testing.T, method, address, path string) (int, string) {
@@ -100,9 +115,9 @@ func probing(address string, images bool) int {
 }
 
 const (
-	noGit       = "the git part is not built into this version of the mirror"
-	noArtifacts = "the artifacts part is not built into this version of the mirror"
-	noImages    = "the images part is not built into this version of the mirror"
+	noGit       = "the repository listing has not been read yet"
+	noArtifacts = "no token has been obtained yet"
+	notImages   = `{"errors":[{"code":"NAME_UNKNOWN","message":"this cache serves the registry API under /v2/ only"}]}`
 	nothingElse = "this mirror serves /git/, /artifacts/, /npm/npmjs/, /ready and /live, and nothing else\n"
 )
 
@@ -116,7 +131,8 @@ func TestAGitMirrorIsLiveWhileItIsNotReadyAndTheProbeFindsIt(t *testing.T) {
 	expect(t, main, "/ready/git", 503, "not ready: "+noGit+"\n")
 	expect(t, main, "/ready/artifacts", 503, "the artifacts part of this mirror is off\n")
 	expect(t, main, "/ready/images", 503, "the images part of this mirror is off\n")
-	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 503, noGit+"\n")
+	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 404, "this mirror does not hold p/r\n")
+	expect(t, main, "/git/p/r/info/refs?service=git-receive-pack", 403, "this mirror is read-only: only git-upload-pack is served\n")
 	expect(t, main, "/artifacts/registry/artifacts/maven/x.jar", 404, "the artifacts part of this mirror is off\n")
 	expect(t, main, "/v2/", 403, nothingElse)
 	if code := probing(main, false); code != probe.Live {
@@ -139,8 +155,8 @@ func TestReadinessWithGitOffIsTheArtifactsPartAlone(t *testing.T) {
 	}
 	expect(t, main, "/ready/git", 503, "the git part of this mirror is off\n")
 	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 404, "the git part of this mirror is off\n")
-	for _, path := range []string{"/artifacts", "/artifacts/", "/artifacts/npm/npm/x"} {
-		expect(t, main, path, 503, noArtifacts+"\n")
+	for _, path := range []string{"/artifacts", "/artifacts/", "/artifacts/mirror/npm/npmjs/x.tgz"} {
+		expect(t, main, path, 404, "no such artifacts upstream: /artifacts/registry/ or /artifacts/mirror/\n")
 	}
 }
 
@@ -149,7 +165,8 @@ func TestWithTheArtifactsPartOffArtifactsAre404AndReadyIsGitAlone(t *testing.T) 
 	served := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { stream.Plain(w, r, 200, "git\n") })
 	ready := func() string { return "" }
 	a := &App{log: logging.Discard()}
-	if err := a.bind("127.0.0.1", 0, mainHandler(doors.Parts{Git: ready}, &part{served, ready}, nil)); err != nil {
+	var err error
+	if a.main, err = a.bind("127.0.0.1", 0, mainHandler(doors.Parts{Git: ready}, served, nil)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -174,12 +191,13 @@ func TestAnImagesOnlyMirrorServesLiveAndItsReadinessAndTheProbeFindsIt(t *testin
 		t.Fatal(addresses)
 	}
 	images := addresses[0]
-	expect(t, images, "/ready", 503, "not ready: "+noImages+"\n")
-	expect(t, images, "/ready/images", 503, "not ready: "+noImages+"\n")
+	expect(t, images, "/ready", 200, "ready\n")
+	expect(t, images, "/ready/images", 200, "ready\n")
 	expect(t, images, "/ready/git", 503, "the git part of this mirror is off\n")
 	expect(t, images, "/ready/artifacts", 503, "the artifacts part of this mirror is off\n")
 	expect(t, images, "/live", 200, "live\n")
-	expect(t, images, "/v2/", 503, noImages+"\n")
+	expect(t, images, "/v2/", 200, "{}")
+	expect(t, images, "/git/p/r/info/refs?service=git-upload-pack", 404, notImages)
 	if code := probing(images, true); code != probe.Live {
 		t.Error(code)
 	}
@@ -187,8 +205,8 @@ func TestAnImagesOnlyMirrorServesLiveAndItsReadinessAndTheProbeFindsIt(t *testin
 
 func TestWithAnotherPartOnTheImageListenerHasNoDoors(t *testing.T) {
 	addresses, _ := start(t, some(t, "git", "artifacts", "images"))
-	expect(t, addresses[0], "/ready", 503, fmt.Sprintf("not ready: git: %s; artifacts: %s; images: %s\n", noGit, noArtifacts, noImages))
-	expect(t, addresses[1], "/live", 503, noImages+"\n")
+	expect(t, addresses[0], "/ready", 503, "not ready: git: "+noGit+"; artifacts: "+noArtifacts+"\n")
+	expect(t, addresses[1], "/live", 404, notImages)
 }
 
 func TestTheDirectoriesOfThePartsThatAreOnAreMade(t *testing.T) {
@@ -227,7 +245,7 @@ func TestAPortThatIsTakenIsAnErrorAndLeavesNothingBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = taken.Close() }()
-	s := some(t, "git", "images")
+	s := some(t, "git", "artifacts", "images")
 	s.ImagesPort = taken.Addr().(*net.TCPAddr).Port
 	a, err := New(s, logging.Discard())
 	if err != nil {
@@ -240,6 +258,7 @@ func TestAPortThatIsTakenIsAnErrorAndLeavesNothingBound(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("the main listener is still bound")
 	}
+	nothingLeft(t)
 }
 
 func TestAStopEndsRunAndFreesThePort(t *testing.T) {
@@ -263,15 +282,16 @@ func TestAStopEndsRunAndFreesThePort(t *testing.T) {
 }
 
 func TestAListenerThatFailsEndsRunWithAnError(t *testing.T) {
-	a, err := New(some(t, "git", "images"), logging.Discard())
+	a, err := New(some(t, "git", "artifacts", "images"), logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Listen(); err != nil {
 		t.Fatal(err)
 	}
-	_ = a.listeners[1].socket.Close()
+	_ = a.image.socket.Close()
 	if err := a.Run(t.Context()); err == nil || !strings.HasPrefix(err.Error(), "a listener failed (") {
 		t.Fatal(err)
 	}
+	nothingLeft(t)
 }
