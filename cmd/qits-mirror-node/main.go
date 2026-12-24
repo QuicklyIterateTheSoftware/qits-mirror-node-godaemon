@@ -28,6 +28,7 @@ import (
 const (
 	ok            = 0
 	cannotListen  = 1 // docker's restart policy tries again
+	noNames       = 1 // as cannotListen
 	misconfigured = 2 // a setting or a directory
 )
 
@@ -57,6 +58,10 @@ func run(ctx context.Context, args []string, env settings.Env, out io.Writer) in
 	if err != nil {
 		log.Error(fmt.Sprintf("%s cannot start: %v. Exiting.", buildinfo.Name, err))
 		return misconfigured
+	}
+	if err := checkNames(ctx, resolvConf, s.TokenURL); err != nil {
+		log.Error(fmt.Sprintf("%s cannot start: %v. Exiting.", buildinfo.Name, err))
+		return noNames
 	}
 	if env("GOMEMLIMIT") == "" { // else the runtime has taken that one
 		debug.SetMemoryLimit(memoryLimit)

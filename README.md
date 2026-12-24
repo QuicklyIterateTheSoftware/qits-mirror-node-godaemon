@@ -24,6 +24,10 @@ is switched, and back: `docs/take-over.md`.
 Exit codes: 0 after a stop, 2 for a bad setting or a directory that cannot be made or read, 1 for a port
 that cannot be bound or a listener that failed.
 
+It also exits with 1 when `/etc/resolv.conf` names no server and the platform's host is not found (qits-5201):
+docker copies the machine's file only when it starts the container, so after a machine's start the mirror
+could be quicker than the network and stay without names. The restart policy starts it until there is one.
+
 A stop takes 6 s at most, whatever git, the platform or a client does; docker kills after 10 s. The package
 comment of `internal/app` has the order. Go's memory limit is set to 160 MiB, unless
 `GOMEMLIMIT` is set: the container's 512 MiB are for the git children too. Measured, daemon and gits together:

@@ -69,7 +69,7 @@ volumes, and the Java mirror reads all that the Go one wrote. Check the same tab
 
 | What happens | What to do |
 |---|---|
-| The container does not start, or starts again and again | Read the last line. Exit 2 is a setting or a directory, 1 is a port that something else holds. Go back |
+| The container does not start, or starts again and again | Read the last line. Exit 2 is a setting or a directory, 1 is a machine without a name server yet (it ends by itself once there is one) or a port that something else holds. Go back |
 | A `cloned` burst, or a large `deleted` | Go back at once and keep the log. What was deleted is fetched again by itself; it costs time, not data |
 | `/ready/git` stays 503 | The text says why. If it names the platform, the Java mirror would have the same trouble; wait. Otherwise go back |
 | Builds fail with checksum or `not our ref` errors | Go back, keep the log and the name of the file or commit |
