@@ -157,7 +157,10 @@ func TestACloneIsAMirrorAsJavasIs(t *testing.T) {
 
 	mirror := s.store.Path(s.alpha)
 	url := s.p.GithostURL() + "/" + s.p.ProjectID + "/alpha"
-	if got, want := read(t, mirror+"/config"), "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n"+
+	// The image's git (2.49) adds tagOpt, which says nothing here: every fetch spells
+	// the url and +refs/*:refs/*, so it reads nothing of this remote.
+	config := strings.Replace(read(t, mirror+"/config"), "\ttagOpt = --no-tags\n", "", 1)
+	if got, want := config, "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n"+
 		"[remote \"origin\"]\n\turl = "+url+"\n\tfetch = +refs/*:refs/*\n\tmirror = true\n"; got != want {
 		t.Errorf("config:\n%s", got)
 	}
