@@ -1,5 +1,3 @@
-// Package standin is the platform as the mirror meets it, on loopback ports. For
-// tests alone. Java: StandInRegistry.
 package standin
 
 import (
@@ -22,7 +20,7 @@ const (
 	registryToken        = "registry-token-1"
 )
 
-// Registry is the platform's registry behind its edge: every /v2/ request without
+// Registry (Java: StandInRegistry) is the platform's registry behind its edge: every /v2/ request without
 // the token is answered 401 with a Bearer challenge that names /token, and /token
 // answers only HTTP Basic of the client above. A second port is blob storage, so
 // another origin, that a blob can be redirected to.

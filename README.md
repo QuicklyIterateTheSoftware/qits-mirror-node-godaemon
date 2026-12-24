@@ -14,8 +14,8 @@ other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its ow
 
 **Status: the parts are being ported.** Settings, `probe`, `--version`, logging, the platform token, the
 doors (`/live`, `/ready…`) and the shared streaming helpers are here. The images and the artifacts part are
-written, and so are the inventory sync of both and all that keeps the git mirrors on disk current; none of
-it is wired in yet, and the git part's HTTP side is missing. A part that is on answers 503 and is never ready, so the runner routes nothing
+written, and so are the inventory sync of both and the git part: what keeps its mirrors on disk current, and
+its HTTP side. None of it is wired in yet. A part that is on answers 503 and is never ready, so the runner routes nothing
 to it.
 
 ## Running
@@ -59,6 +59,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/events` | the event stream | `EventFollower`, `SseParser`, `RepoEvent` |
 | `internal/gitsync` | when which mirror is cloned, fetched or removed, and the git part's readiness; its package comment has the wiring | `MirrorNode`, `SyncQueue` |
 | `internal/gitstore` | the mirrors on disk and the git children; its package comment says what a reader may rely on | `MirrorStore`, `GitRunner` |
+| `internal/githttp` | the git part's HTTP side: `/git/…` through `git http-backend`; its package comment says when an answer is whole | `GitHttpServer` |
 | `internal/standin` | tests only: a platform with a real githost, and its registry | `StandInPlatform`, `Gits`, `StandInRegistry` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
 
@@ -229,6 +230,24 @@ not name, or ends a wait that Java did not.
 - There is one retry at a time per repository. In Java each failed clone started its own, which went on
   beside the others.
 
+**Git over HTTP**
+
+- An answer ends cleanly only when the whole request was handed over, git exited with 0 and the mirror is
+  still the one it began with. Java ended it cleanly whenever git's output ended, so that a git that was
+  killed or lost its mirror left an answer that looked complete. Now it is a 500 while nothing was sent
+  (Java: often an empty 200), and a reset after that. That holds for a git that refuses, too (`not our
+  ref`); its message is sent before the reset, and git clients print it.
+- A git that sends nothing for 10 minutes while the mirror waits for it is ended, and a client that sends
+  nothing of its request for 10 minutes is cut. In Java either kept one of the eight places for ever.
+- A client that leaves while it waits for a place gives up its turn. Java started a git for it.
+- After a 500 or a 503 for a request that git had, the connection is closed.
+- Every `service` in the query must be `git-upload-pack`, and git gets that alone as its query. Java looked
+  at the first one, git at the last; Java also took `Service=` and `;` between parameters, and never
+  answered a query with a broken escape.
+- A header block of git's that is empty, or whose status is not between 200 and 599, is a 500. Java sent
+  such a status on. git's own words behind the status are not passed on, nor is a `Transfer-Encoding`.
+- `served …` is logged for whole answers only. Java logged it for the others as well.
+
 **Sync queue**
 
 - A job that fails in a way nobody expected (a panic) is logged; Java dropped it without a word.
@@ -250,6 +269,9 @@ not name, or ends a wait that Java did not.
 - Go's server answers a request it cannot parse (`%zz` in the path, no `Host` or a malformed one) with
   400 by itself. It takes a request line of any length up to 1 MiB; Java's answered 414 past 4 KiB.
 - It offers no upgrade from HTTP/1.1 to cleartext HTTP/2; such a client gets HTTP/1.1.
+- It answers `Expect: 100-continue`; Java let such a client wait until it went on by itself. A request
+  with a `Content-Length` and chunks is read as chunks; Java's server answered 400.
+- An answer that turns out to have no body has `Content-Length: 0`; Java sent an empty chunked one.
 - A 304 carries no `Content-Type` or `Content-Length`, a 204 no `Content-Length`.
 
 **Process**
