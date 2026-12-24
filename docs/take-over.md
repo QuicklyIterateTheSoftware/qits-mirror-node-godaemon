@@ -63,7 +63,7 @@ volumes, and the Java mirror reads all that the Go one wrote. Check the same tab
 - If the Go mirror was **killed** and not stopped (a power cut, `docker kill`), git may have left
   `objects/maintenance.lock` in one mirror. The Java mirror serves it, but git no longer packs it. Let the Go
   mirror start once more and be ready before going back, it deletes the lock.
-- The Java mirror ends with exit code 143 when it is stopped, the Go one with 0. Both are normal.
+- The Java mirror may end with exit code 143 when it is stopped, the Go one ends with 0. Both are normal.
 
 ## When it goes wrong
 
