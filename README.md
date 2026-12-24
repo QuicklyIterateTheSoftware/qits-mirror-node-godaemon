@@ -14,8 +14,9 @@ other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its ow
 
 **Status: the parts are being ported.** Settings, `probe`, `--version`, logging, the platform token, the
 doors (`/live`, `/ready…`) and the shared streaming helpers are here. The images and the artifacts part are
-written and not yet wired in; of the git part, the repository listing, the event stream and the sync queue
-are here. A part that is on answers 503 and is never ready, so the runner routes nothing to it.
+written, and so is all that keeps the git mirrors on disk current; none of it is wired in yet, and the git
+part's HTTP side is missing. A part that is on answers 503 and is never ready, so the runner routes nothing
+to it.
 
 ## Running
 
@@ -53,10 +54,11 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/artifactstore` | the artifacts volume; its package comment is the format | `ArtifactStore`, `InventorySync.heldFiles` |
 | `internal/imagestore` | the image cache's disk; its package comment says how to answer a request from it | `ImageStore` |
 | `internal/images` | the images part: `Server` answers `/v2/`, `RegistryUpstream` is the way to the registry with login, redirects and retries | `ImageHttpServer`, `RegistryUpstream` |
-| `internal/standin` | tests only: the platform's registry on loopback ports | `StandInRegistry` |
 | `internal/platform` | which repositories exist, and which mirrors may be deleted | `ProjectsDirectory`, `Catalog`, `Repo` |
 | `internal/events` | the event stream | `EventFollower`, `SseParser`, `RepoEvent` |
-| `internal/gitsync` | the queue of syncs and removals | `SyncQueue` |
+| `internal/gitsync` | when which mirror is cloned, fetched or removed, and the git part's readiness; its package comment has the wiring | `MirrorNode`, `SyncQueue` |
+| `internal/gitstore` | the mirrors on disk and the git children; its package comment says what a reader may rely on | `MirrorStore`, `GitRunner` |
+| `internal/standin` | tests only: a platform with a real githost, and its registry | `StandInPlatform`, `Gits`, `StandInRegistry` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
 
 ## When a mirror is deleted
@@ -75,9 +77,11 @@ no path segment (the entry is skipped), or when an id or a slug is there twice.
 **A project's repositories are not whole** when an entry has no `repository` object, no id or a name that
 is no path segment (the entry is skipped), when a repository's id or name is there twice (an id also
 across projects, then for both), when the project is listed twice and one of its answers is not whole, or
-when the answer is empty and the project has no usable slug.
+when it has no repository at all.
 
-An empty answer to a slug is asked again by the project's id. Empty both times is whole.
+An empty answer to a slug is asked again by the project's id, because the githost answers 200 and nothing
+for a project it does not know. Empty both times is still not whole: the mirrors of a project that was
+really emptied stay on disk until the project itself is gone, or has a repository again.
 
 ## Build and test
 
@@ -143,9 +147,9 @@ Everything not listed here is meant to be the same. A difference that is not her
 
 **Repository listing**: each of these deletes less than Java does, or ends a wait that Java did not.
 
-- No project at all, a project or repository listed twice, and an empty answer for a project without a
-  usable slug (it cannot be asked twice) count as not whole. Java took them for whole. The first would
-  have deleted every mirror of the node.
+- No project at all, a project without any repository, and a project or repository listed twice count as
+  not whole. Java took them for whole. The first would have deleted every mirror of the node, the second
+  every mirror of the project.
 - An id or a name that is a JSON number, boolean, object or array makes its row odd. Java took its text.
 - An answer that stalls for 60 s in its body fails the listing; Java's 60 s ended with the headers, and
   the listing then never came back. One over 32 MiB fails it too.
@@ -157,6 +161,36 @@ Everything not listed here is meant to be the same. A difference that is not her
   whole lines, also while it handled a frame, and looked every 15 s only.
 - A frame over 8 MiB drops the stream. The reconnect fetches everything, so nothing is missed.
 - A stop also ends a request that still waits for the stream's headers.
+
+**Git children**
+
+- A git child is ended with all its children, and none is left as a zombie. Java ended git alone, and its
+  children only when they noticed. What a finished git left running is ended too.
+- A git that is stopped or runs too long gets a SIGTERM and 2 s to delete its lock files before it is
+  killed. Java killed it at once, and a lock that was left failed every later fetch of that mirror.
+- A lock file that a killed git did leave is deleted when it fails a fetch, and the fetch is done again.
+- git's own upkeep after a fetch (`git maintenance run --auto`) is a child of the daemon, one at a time
+  and with one pack thread. In Java git put it into the background, where a removal ran into it and nobody
+  reaped it.
+- When the githost refuses the token, git runs once more with a new one. In Java the refused token was
+  used until it expired or another request had dropped it.
+- git never looks for a repository above the mirror's directory.
+
+**Git mirrors**
+
+- A mirror that git no longer takes for a repository, or a `<name>.git` without a `HEAD`, is cloned again
+  and replaced. Java fetched into the first in vain for ever, and could never put a clone in the place of
+  the second.
+- A removed mirror leaves its name before it is deleted. A removal that was cut short in Java could leave a
+  directory that looked like a mirror.
+- Links and names that the daemon cannot have made are neither listed nor swept. Java followed a link.
+- A repository that is new to the listing is synced also when a mirror of its name is there already: it was
+  deleted and created again, or two names were swapped. Java took the old mirror for it until the next
+  event, and lost the push that had brought it in.
+- A refresh of the listing that fails in a way nobody expected is logged and done again. In Java there was
+  no refresh any more until the next start.
+- There is one retry at a time per repository. In Java each failed clone started its own, which went on
+  beside the others.
 
 **Sync queue**
 

@@ -1,5 +1,33 @@
 // Package gitsync decides when which mirror is cloned, fetched or removed.
-// Java: MirrorNode and SyncQueue. Only the queue is here yet.
+// Java: MirrorNode and SyncQueue. gitstore does it.
+//
+// Nothing here runs by the clock. A sync or a removal has one of these causes:
+//
+//   - Node.Start: the listing is read, and what is not held is cloned.
+//   - Every connect of the event stream: the listing is read and every
+//     repository is synced, because the stream never replays.
+//   - A push: its repository is synced. One that the listing does not name has it
+//     read again.
+//   - A repository that was archived, renamed or deleted: the listing is read.
+//   - A clone that failed: again after 30 s, doubling to 5 min. A fetch that
+//     failed is not repeated; its mirror goes on serving what it has.
+//
+// Each reading of the listing clones what is not held, syncs what is new to the
+// listing, and removes the mirrors that platform.Catalog.Removable lets go.
+// While the listing cannot be read, nothing is removed and all is served.
+//
+// # Wiring
+//
+//	node := gitsync.NewNode(gitsync.Config{List: directory.List, Store: store, ...})
+//	node.Start()                       // once the listeners are up; returns at once
+//	go follower.Run(ctx)               // events.Config.Listener is node
+//	...
+//	cancel()                           // the stream first, and wait for Run
+//	node.Stop(limit)                   // ends git, then waits
+//
+// The git part's door is Node.NotReadyBecause, its resolver Node.Servable. Ask
+// Servable for each request; gitstore's package comment says what a reader may
+// rely on while a mirror changes.
 package gitsync
 
 import (
