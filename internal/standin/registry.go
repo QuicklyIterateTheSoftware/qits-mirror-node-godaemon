@@ -37,6 +37,7 @@ type Registry struct {
 	fail, next, nextWith            int
 	requests, tokens, storageLogins []string
 	accepts                         [][]string
+	others                          http.Handler
 }
 
 // StartRegistry listens on address, "127.0.0.1:0" for any free port.
@@ -133,6 +134,14 @@ func (g *Registry) Remove(key string) {
 	delete(g.answers, key)
 }
 
+// Others answers whatever is not below /v2/, for qits-artifacts has its other
+// doors on the same origin.
+func (g *Registry) Others(h http.Handler) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.others = h
+}
+
 // FailWith answers everything with status, a 401 with a new challenge; 0 ends it.
 func (g *Registry) FailWith(status int) {
 	g.mu.Lock()
@@ -194,7 +203,13 @@ func (g *Registry) answer(w http.ResponseWriter, r *http.Request) {
 	}
 	key, isAPI := strings.CutPrefix(r.URL.Path, "/v2/")
 	if !isAPI {
-		w.WriteHeader(404)
+		g.mu.Lock()
+		others := g.others
+		g.mu.Unlock()
+		if others == nil {
+			others = http.NotFoundHandler()
+		}
+		others.ServeHTTP(w, r)
 		return
 	}
 	if r.Header.Get("Authorization") != "Bearer "+registryToken {
