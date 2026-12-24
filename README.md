@@ -297,12 +297,16 @@ not name, or ends a wait that Java did not.
   with a `Content-Length` and chunks is read as chunks; Java's server answered 400.
 - An answer that turns out to have no body has `Content-Length: 0`; Java sent an empty chunked one.
 - A 304 carries no `Content-Type` or `Content-Length`, a 204 no `Content-Length`.
+- The words behind the status are Go's (`418 I'm a teapot`), Java's were its own for some.
+- After a refusal of a request whose body was not sent yet, the connection is closed. Java kept it open and
+  waited for the body.
 
 **Process**
 
 - A stop waits, within its 6 s, until git, the downloads and the inventory sync have ended. Java waited for
   the event stream alone, up to 5 s, and its git children were killed with the container. Whoever still
   waits for a file or for git is told that the mirror is stopping.
+- A stop by a signal exits with 0. The Java process ended with 143.
 - The first token and the housekeeping of the artifacts volume begin after the listeners are up, not
   before.
 - A listener that fails after it was bound ends the process with 1, so that docker starts it again.

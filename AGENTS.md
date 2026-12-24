@@ -8,7 +8,8 @@ included. A deliberate difference goes into the README's list with its reason, i
 Improvements are tickets of their own. A ported test says in a comment which Java test it was.
 
 **Nodes go back and forth between the two.** Paths, names, modes and mtimes on the volumes are shared
-with the Java daemon. Add no file, marker or format of our own. Stay on `alpine:3.22` until no node can
+with the Java daemon. Add no file, marker or format of our own. `internal/app/testdata` has volumes that the
+Java daemon wrote, and `TestItTakesOverTheVolumesOfTheJavaDaemon` starts the mirror on them. Stay on `alpine:3.22` until no node can
 go back: a newer git may write repositories the older one cannot read.
 
 **The binary has no dependency outside the standard library.** Tests may, and `go.mod` names only theirs.
