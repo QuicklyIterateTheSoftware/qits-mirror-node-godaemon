@@ -1,5 +1,7 @@
-// Package standin is what the tests dial instead of the platform, and their own
-// git. Java: StandInPlatform and Gits. Nothing but tests may import it.
+// Package standin is what the tests have instead of the platform, on loopback
+// ports: Platform, all that the git part dials (Java: StandInPlatform), and
+// Registry (Java: StandInRegistry). And their own git (Java: Gits). Nothing but
+// tests may import it.
 package standin
 
 import (
@@ -33,9 +35,14 @@ func Git(t testing.TB, dir string, args ...string) string {
 
 // TryGit is Git for a command that may fail.
 func TryGit(t testing.TB, dir string, args ...string) (string, error) {
+	return TryGitWith(t, dir, nil, args...)
+}
+
+// TryGitWith is TryGit with more environment.
+func TryGitWith(t testing.TB, dir string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
-	cmd.Env = GitEnv(t.TempDir())
+	cmd.Env = append(GitEnv(t.TempDir()), env...)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSuffix(string(out), "\n"), err
 }
@@ -51,8 +58,14 @@ func Bare(t testing.TB, dir string) string {
 // and answers its id. Its one file holds message.
 func Commit(t testing.TB, bare, ref, message string) string {
 	t.Helper()
+	return CommitFile(t, bare, ref, message, []byte(message+"\n"))
+}
+
+// CommitFile is Commit with content for the one file.
+func CommitFile(t testing.TB, bare, ref, message string, content []byte) string {
+	t.Helper()
 	file := filepath.Join(t.TempDir(), "README.md")
-	if err := os.WriteFile(file, []byte(message+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	blob := Git(t, bare, "hash-object", "-w", file)

@@ -42,6 +42,7 @@ type Platform struct {
 	streamOpen   bool
 	generation   chan struct{} // closed to end every open stream
 	connects     int
+	mints        []string // the forms of the token requests
 	requests     []string // to the githost's repositories: "<method> <path> <Authorization>"
 	intercept    func(w http.ResponseWriter, r *http.Request) bool
 }
@@ -73,7 +74,7 @@ func (p *Platform) GithostURL() string { return p.Origin + "/git" }
 
 // Tokens asks this platform for tokens.
 func (p *Platform) Tokens() *token.Source {
-	return token.New(token.Config{Client: p.Client, URL: p.Origin + "/idp/token", ClientID: "node-mirror-client", ClientSecret: "s3cret"})
+	return token.New(token.Config{Client: p.Client, URL: p.Origin + "/idp/token", ClientID: "node-mirror-client", ClientSecret: "s3cret", Audience: "qits-platform"})
 }
 
 // Bare is where the githost has the repository of that name.
@@ -125,6 +126,13 @@ func (p *Platform) Requests() []string {
 	return slices.Clone(p.requests)
 }
 
+// TokenRequests are the forms that were sent for a token.
+func (p *Platform) TokenRequests() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.mints)
+}
+
 // OpenStream has the event stream answer 200 from now on.
 func (p *Platform) OpenStream() {
 	p.mu.Lock()
@@ -163,7 +171,9 @@ func Frame(name string, payload map[string]string) string {
 func (p *Platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if path == "/idp/token" {
+		form, _ := io.ReadAll(r.Body)
 		p.mu.Lock()
+		p.mints = append(p.mints, string(form))
 		p.minted++
 		p.mu.Unlock()
 		answer(w, map[string]any{"access_token": p.Token(), "expires_in": 3600})
