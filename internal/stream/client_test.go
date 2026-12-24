@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -79,6 +80,38 @@ func TestHTTP2IsSpokenWhereTheUpstreamHasIt(t *testing.T) {
 	body, _ := io.ReadAll(get(t, client, url, Limits{Idle: patience}).Body)
 	if string(body) != "HTTP/2.0" {
 		t.Fatalf("%s", body)
+	}
+}
+
+// What the upstream may send ahead of a slow reader stays in the daemon's memory,
+// once per answer. Many that wait must also not hold up another on the connection.
+func TestAnAnswerThatWaitsHoldsLittleMemoryAndHoldsUpNoOther(t *testing.T) {
+	const waiting = 40
+	var sent atomic.Int64
+	url, client := secure(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other" {
+			_, _ = w.Write(make([]byte, 8<<20))
+			return
+		}
+		for chunk := make([]byte, 64<<10); ; {
+			n, err := w.Write(chunk)
+			if sent.Add(int64(n)); err != nil {
+				return
+			}
+		}
+	})
+	for range waiting {
+		get(t, client, url, Limits{})
+	}
+	for before := int64(-1); before != sent.Load(); { // until none can send any more
+		before = sent.Load()
+		time.Sleep(500 * time.Millisecond)
+	}
+	if ahead := sent.Load() / waiting; ahead > 5<<18 {
+		t.Errorf("%d bytes ahead of each reader", ahead)
+	}
+	if body, err := io.ReadAll(get(t, client, url+"/other", Limits{Idle: patience}).Body); len(body) != 8<<20 || err != nil {
+		t.Error(len(body), err)
 	}
 }
 

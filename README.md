@@ -149,6 +149,8 @@ Everything not listed here is meant to be the same. A difference that is not her
   client without a `Content-Length` takes for the end of the file.
 - The connect limit also bounds the TLS handshake.
 - An HTTP/2 connection to an upstream is pinged after 30 s of silence, so that a dead one is replaced.
+- Over HTTP/2 an upstream may send 1 MiB of each answer ahead of a slow client. Java allowed 32 MiB for all
+  answers of a connection together, so that enough stalled clients held up every other one.
 
 **Token**
 

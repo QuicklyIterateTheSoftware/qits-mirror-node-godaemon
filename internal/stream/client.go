@@ -28,7 +28,11 @@ func NewClient(connect time.Duration) *http.Client {
 			IdleConnTimeout:     30 * time.Second,
 			// One HTTP/2 connection carries every request to a host. Without a ping,
 			// one that died silently would fail each of them until TCP gives up.
-			HTTP2: &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second},
+			// And what it may send ahead of a slow reader waits in memory, by default
+			// 4 MiB for each answer. There is no limit for the connection as a whole:
+			// with one, enough stalled clients would hold up every other answer.
+			HTTP2: &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second,
+				MaxReceiveBufferPerStream: 1 << 20},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
