@@ -22,8 +22,8 @@ ARG GONOSUMDB
 ARG QITS_VERSION=dev
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /src
-# `go.sum*`: the module has no dependency yet and so no go.sum. The first (test) one brings it.
-COPY go.mod go.sum* ./
+# The modules are the tests' alone; the binary has none.
+COPY go.mod go.sum ./
 RUN --mount=type=secret,id=qits-client-id \
     --mount=type=secret,id=qits-client-secret \
     set -eu; \

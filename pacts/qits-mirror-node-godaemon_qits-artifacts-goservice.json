@@ -1,0 +1,295 @@
+{
+  "consumer": {
+    "name": "qits-mirror-node-godaemon"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listInventoryDigests"
+          },
+          "qits-trigger": {
+            "app": "qits-mirror-node-godaemon",
+            "call": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL: listInventoryDigests",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "image digests a node mirror may cache"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/artifacts/api/inventory/digests"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "digests": [
+              "sha256:04b1f7c241da5d00ad083d3a67a57924449ec7e2cfa0c5f6ff6411fe2d5439f1"
+            ],
+            "next": null
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.digests": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.digests[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listInventoryDigests"
+          },
+          "qits-trigger": {
+            "app": "qits-mirror-node-godaemon",
+            "call": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL: listInventoryDigests (after the last entry)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "image digests a node mirror may cache"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/artifacts/api/inventory/digests",
+        "query": {
+          "after": [
+            "sha256:1b91a3dfff59dad5c1d9c7e557ca94e67e96aabad34050385263cffe926ed7a2"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "digests": [],
+            "next": null
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listInventoryFiles"
+          },
+          "qits-trigger": {
+            "app": "qits-mirror-node-godaemon",
+            "call": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL: listInventoryFiles",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "stored files a node mirror may cache"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/artifacts/api/inventory/files"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "next": null,
+            "paths": [
+              "/artifacts/go/go/qits.localhost/contract-module/@v/v0.21000101.10101.info"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.paths": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.paths[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listInventoryFiles"
+          },
+          "qits-trigger": {
+            "app": "qits-mirror-node-godaemon",
+            "call": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "inventory.Sync: at the start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL: listInventoryFiles (after the last entry)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "stored files a node mirror may cache"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/artifacts/api/inventory/files",
+        "query": {
+          "after": [
+            "/artifacts/npm/npm/contract-package/-/contract-package-2100.1.0.tgz"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "next": null,
+            "paths": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-artifacts-goservice"
+  }
+}

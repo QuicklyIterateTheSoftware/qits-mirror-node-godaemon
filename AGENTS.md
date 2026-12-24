@@ -11,7 +11,11 @@ Improvements are tickets of their own. A ported test says in a comment which Jav
 with the Java daemon. Add no file, marker or format of our own. Stay on `alpine:3.22` until no node can
 go back: a newer git may write repositories the older one cannot read.
 
-**The binary has no dependency outside the standard library.** Tests may.
+**The binary has no dependency outside the standard library.** Tests may, and `go.mod` names only theirs.
+
+**A stop ends everything within 6 s**, and docker kills after 10. Whatever runs by itself starts in
+`App.start` and ends in `App.stop` of `internal/app`, within a limit of its own and beside the others.
+`TestAStopIsQuickWhateverHangs` has everything hang at once; add what is new to it.
 
 **Never a clean end for a truncated answer, and never a wait without a limit.** Requests to upstreams go
 through `stream.Do`, listeners are `stream.NewServer`'s, bodies are copied with `stream.Copy`, and an
@@ -40,6 +44,9 @@ never in a child's arguments. Errors about the token endpoint do not quote its a
 **Tests** use real servers, connections and processes, no mocks. A limit is tested with a short one, and
 what must not be cut stays far below it, because the machines are shared and slow. A test that writes a
 program and starts it holds `syscall.ForkLock` while it writes. The race detector needs cgo.
+
+**Pacts** come from the daemon's own clients (`internal/contracts`), never from a request built in a test. Use
+a provider state that the provider's golden masters have.
 
 There is no `deployments.yml`, and there must not be one: the runner starts this image, and qits-system
 says which.

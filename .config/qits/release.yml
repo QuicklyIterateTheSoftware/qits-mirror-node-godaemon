@@ -15,6 +15,17 @@ artifacts:
       args:
         QITS_VERSION: "${VERSION}"
 
-# NO `contracts:` YET. The three consumer pacts (qits-githost-goservice, qits-projects-goservice,
-# qits-artifacts-goservice) come with the calls they describe, in step G10 of qits-5049. Declaring
-# them before pacts/ holds them would promise pacts that do not exist.
+# THE CONSUMER PACTS: every request the mirror makes to another qits service on its own account,
+# through its real client code against the providers' golden masters (internal/contracts), flat in
+# pacts/ as qits-mirror-node-godaemon_<provider>.json. The platform packs each as
+# eu.wohlben.qits:qits-mirror-node-godaemon-pacts-<provider> and publishes it only when it changed.
+# Without a pact: the event stream, whose answer has no end, and what the mirror passes on for
+# others (git, Maven, npm, Go, images).
+# No provider and no golden masters: no REST client of the platform calls the mirror.
+contracts:
+  application: qits-mirror-node-godaemon
+  pacts:
+    qits-idp-service: { packages: [maven] }
+    qits-projects-goservice: { packages: [maven] }
+    qits-githost-goservice: { packages: [maven] }
+    qits-artifacts-goservice: { packages: [maven] }

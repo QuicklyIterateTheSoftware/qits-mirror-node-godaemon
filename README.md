@@ -61,6 +61,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/gitsync` | when which mirror is cloned, fetched or removed, and the git part's readiness; its package comment has the wiring | `MirrorNode`, `SyncQueue` |
 | `internal/gitstore` | the mirrors on disk and the git children; its package comment says what a reader may rely on | `MirrorStore`, `GitRunner` |
 | `internal/githttp` | the git part's HTTP side: `/git/…` through `git http-backend`; its package comment says when an answer is whole | `GitHttpServer` |
+| `internal/contracts` | tests only: the consumer pacts | `GithostPactTest`, `ProjectsPactTest`, `InventoryPactTest` |
 | `internal/standin` | tests only: a platform with a real githost, and its registry | `StandInPlatform`, `Gits`, `StandInRegistry` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
 
@@ -115,8 +116,24 @@ do not depend on each other, and a part that is off is not synced.
     go vet ./... && go test ./...
     CGO_ENABLED=0 go build ./cmd/qits-mirror-node
 
+`internal/contracts` needs cgo and `libpact_ffi`, as the release's build image has them; without them test
+the rest: `go test $(go list ./... | grep -v internal/contracts)`.
+
 The binary uses the standard library alone. The image: see the head of `docker/Dockerfile`; its build
 stage runs the binary's two smoke checks.
+
+## Contracts
+
+`pacts/` holds one consumer pact per qits service that the mirror asks on its own account: qits-idp (its
+token), qits-projects and the githost (the repository listing), qits-artifacts (the two inventories).
+`internal/contracts` writes them through the mirror's own clients from the providers' golden masters:
+
+    QITS_GOLDEN_UPDATE=true CGO_ENABLED=1 go test ./internal/contracts -run TestOwnPacts
+
+A new request without a pact or a written reason fails `TestEveryCallHasAPact`. The event stream has none,
+because its answer never ends. What the mirror passes on for git, Maven, npm, Go and buildkit is no contract
+of its own. No pact can say that a page's `next` is its last entry, because no provider state has two pages;
+that nothing comes after the last entry is in the pact.
 
 ## Differences from the Java daemon
 

@@ -1,0 +1,245 @@
+{
+  "consumer": {
+    "name": "qits-mirror-node-godaemon"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-idp-service",
+            "operationId": "issueToken"
+          },
+          "qits-trigger": {
+            "app": "qits-mirror-node-godaemon",
+            "call": "token.Source: the first request to the platform, and before a token expires",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "token.Source: the first request to the platform, and before a token expires: issueToken",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a commissioned client",
+          "params": {
+            "audience": "qits-platform",
+            "authorization": "Basic dGVzdC1icm9hZDp0ZXN0LWJyb2FkLXNlY3JldA==",
+            "callerClientId": "test-broad",
+            "clientId": "dyn-contract-run-1-0000000000000000000001",
+            "clientSecret": "0000000000000000000000000000000000000000002",
+            "secret": "0000000000000000000000000000000000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "audience=qits-platform&client_id=dyn-contract-run-1-0000000000000000000001&client_secret=0000000000000000000000000000000000000000002&grant_type=client_credentials",
+          "contentType": "application/x-www-form-urlencoded",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.audience": {
+              "expression": "${audience}",
+              "type": "ProviderState"
+            },
+            "$.client_id": {
+              "expression": "${clientId}",
+              "type": "ProviderState"
+            },
+            "$.client_secret": {
+              "expression": "${clientSecret}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/x-www-form-urlencoded"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.audience": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.client_id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.client_secret": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/idp/token"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "access_token": "opaque",
+            "expires_in": 3600
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.access_token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.expires_in": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-idp-service",
+            "operationId": "issueToken"
+          },
+          "qits-trigger": {
+            "app": "qits-mirror-node-godaemon",
+            "call": "token.Source: the first request to the platform, and before a token expires",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "token.Source: the first request to the platform, and before a token expires: issueToken",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no commissioned client with the given id",
+          "params": {
+            "audience": "qits-platform",
+            "authorization": "Basic dGVzdC1icm9hZDp0ZXN0LWJyb2FkLXNlY3JldA==",
+            "callerClientId": "test-broad",
+            "clientId": "dyn-contract-unknown",
+            "clientSecret": "contract-unknown-secret",
+            "secret": "contract-unknown-secret"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "audience=qits-platform&client_id=dyn-contract-unknown&client_secret=contract-unknown-secret&grant_type=client_credentials",
+          "contentType": "application/x-www-form-urlencoded",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.audience": {
+              "expression": "${audience}",
+              "type": "ProviderState"
+            },
+            "$.client_id": {
+              "expression": "${clientId}",
+              "type": "ProviderState"
+            },
+            "$.client_secret": {
+              "expression": "${clientSecret}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/x-www-form-urlencoded"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.audience": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.client_id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.client_secret": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/idp/token"
+      },
+      "response": {
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-idp-service"
+  }
+}
