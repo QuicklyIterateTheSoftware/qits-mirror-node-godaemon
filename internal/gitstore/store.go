@@ -50,6 +50,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/logging"
@@ -72,6 +73,7 @@ type Config struct {
 type Store struct {
 	c      Config
 	upkeep *upkeep
+	locked sync.Map // RelativePath of each mirror whose upkeep failed on a lock file
 }
 
 // New touches nothing on disk.
@@ -124,6 +126,10 @@ var lockLeft = regexp.MustCompile(`(\.lock'|packed-refs\.new): File exists`)
 
 // fetch answers what git says of a mirror that is no repository, "" for one that is.
 func (s *Store) fetch(ctx context.Context, repo platform.Repo) (damage string, err error) {
+	if _, left := s.locked.LoadAndDelete(repo.RelativePath()); left {
+		s.upkeep.end(repo)
+		s.unlock(repo)
+	}
 	args := []string{"-C", s.Path(repo), "fetch", "--prune", "--quiet", s.upstream(repo), "+refs/*:refs/*"}
 	res, err := s.network(ctx, repo, args)
 	if err == nil && !res.OK() && lockLeft.MatchString(res.Output) {
@@ -149,19 +155,34 @@ func (s *Store) fetch(ctx context.Context, repo platform.Repo) (damage string, e
 }
 
 // unlock deletes every lock file in the mirror. No ref's name ends in ".lock".
+// Only a fetch may call it, after the upkeep's end: no other git writes then.
 func (s *Store) unlock(repo platform.Repo) {
 	_ = filepath.WalkDir(s.Path(repo), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.Type().IsRegular() {
 			return nil
 		}
 		if strings.HasSuffix(path, ".lock") || entry.Name() == "packed-refs.new" {
-			s.warn("removing %s, which a killed git left behind", s.relative(path))
-			if err := os.Remove(path); err != nil {
-				s.warn("could not remove it: %s", err)
-			}
+			s.dropLock(path)
 		}
 		return nil
 	})
+}
+
+func (s *Store) dropLock(path string) {
+	s.warn("removing %s, which a killed git left behind", s.relative(path))
+	if err := os.Remove(path); err != nil {
+		s.warn("could not remove it: %s", err)
+	}
+}
+
+// unlockUpkeep deletes the lock of a killed upkeep. git says nothing about it: it
+// does nothing and exits with 0. Call it only while no upkeep runs in the mirror;
+// nothing else takes this lock.
+func (s *Store) unlockUpkeep(repo platform.Repo) {
+	lock := filepath.Join(s.Path(repo), "objects", "maintenance.lock")
+	if _, err := os.Lstat(lock); err == nil {
+		s.dropLock(lock)
+	}
 }
 
 func (s *Store) clone(ctx context.Context, repo platform.Repo) error {
@@ -227,8 +248,14 @@ func (s *Store) maintain(ctx context.Context, repo platform.Repo) {
 	if !s.Held(repo) {
 		return
 	}
+	s.unlockUpkeep(repo)
 	res := s.c.Git.Run(ctx, []string{"-C", s.Path(repo), "maintenance", "run", "--auto", "--quiet"}, append(s.ceiling(repo),
 		settings("gc.autoDetach", "false", "maintenance.autoDetach", "false", "pack.threads", "1")...))
+	if !res.OK() && lockLeft.MatchString(res.Output) {
+		// It may be the lock of a fetch that runs beside this, so it is left to the
+		// next fetch, which is the only writer when it begins.
+		s.locked.Store(repo.RelativePath(), true)
+	}
 	if !res.OK() && ctx.Err() == nil {
 		s.warn("the upkeep of %s failed after %d ms (exit %d): %s", repo.Label(), res.millis(), res.ExitCode, res.LastLine())
 	}
@@ -299,8 +326,11 @@ func (s *Store) OnDisk() []platform.Repo {
 }
 
 // Sweep deletes the clones and the removals that a killed process left
-// unfinished. Call it before the first Sync.
+// unfinished, and the lock of its upkeep. Call it before the first Sync.
 func (s *Store) Sweep() {
+	for _, repo := range s.OnDisk() {
+		s.unlockUpkeep(repo)
+	}
 	s.walk(func(project, dir string) {
 		name, ok := strings.CutSuffix(strings.TrimPrefix(dir, "."), partialSuffix)
 		if !ok || dir[0] != '.' {

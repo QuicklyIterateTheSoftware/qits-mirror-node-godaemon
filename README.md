@@ -225,6 +225,9 @@ not name, or ends a wait that Java did not.
 - A git that is stopped or runs too long gets a SIGTERM and 2 s to delete its lock files before it is
   killed. Java killed it at once, and a lock that was left failed every later fetch of that mirror.
 - A lock file that a killed git did leave is deleted when it fails a fetch, and the fetch is done again.
+  One that fails the upkeep is deleted before the next fetch. The upkeep's own lock,
+  `objects/maintenance.lock`, is deleted at start and before each upkeep, because git says nothing about it
+  and does nothing.
 - git's own upkeep after a fetch (`git maintenance run --auto`) is a child of the daemon, one at a time
   and with one pack thread. In Java git put it into the background, where a removal ran into it and nobody
   reaped it.

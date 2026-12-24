@@ -625,3 +625,73 @@ func TestAnUpkeepThatFailsIsToldAndHarmsNothing(t *testing.T) {
 	standin.Await(t, "the warning", func() bool { return s.log.Count("the upkeep of "+s.alpha.Label()+" failed after ") == 1 })
 	s.same("alpha")
 }
+
+// packed has pushes fetched until the upkeep packs them into one: git thinks two
+// packs enough here.
+func (s *suite) packed() bool {
+	s.Helper()
+	mirror := s.store.Path(s.alpha)
+	standin.Git(s, mirror, "config", "gc.autoPackLimit", "2")
+	standin.Git(s, mirror, "config", "fetch.unpackLimit", "1")
+	for i := range 6 {
+		standin.Commit(s, s.p.Bare("alpha"), "refs/heads/main", fmt.Sprint("push ", i))
+		s.sync(s.alpha)
+		standin.Await(s, "the upkeep to be idle", func() bool {
+			s.store.upkeep.mu.Lock()
+			defer s.store.upkeep.mu.Unlock()
+			return !s.store.upkeep.working
+		})
+	}
+	s.same("alpha")
+	packs, _ := filepath.Glob(mirror + "/objects/pack/*.pack")
+	return len(packs) <= 3
+}
+
+// A git that finds maintenance.lock does nothing and exits with 0. A kill leaves it
+// behind, and then no upkeep would ever run again.
+func TestTheLockOfAKilledUpkeepDoesNotStopTheUpkeepForGood(t *testing.T) {
+	for _, lock := range []string{"objects/maintenance.lock", "packed-refs.lock"} {
+		s := newSuite(t)
+		s.p.Seed("alpha")
+		s.sync(s.alpha)
+		write(t, filepath.Join(s.store.Path(s.alpha), lock), "")
+		if !s.packed() {
+			t.Error(lock, "stopped the upkeep:", s.log)
+		}
+		// git 2.39 fails on packed-refs.lock, 2.49 packs no refs here and is not stopped.
+		if strings.HasPrefix(lock, "objects/") && s.log.Count("removing "+s.alpha.RelativePath()+"/"+lock+", which a killed git left behind") != 1 {
+			t.Error(lock, s.log)
+		}
+	}
+}
+
+func TestAKillDuringTheUpkeepLeavesALockThatTheNextStartDeletes(t *testing.T) {
+	s := newSuite(t)
+	s.p.Seed("alpha")
+	s.sync(s.alpha)
+	mirror := s.store.Path(s.alpha)
+	lock := mirror + "/objects/maintenance.lock"
+	standin.Git(t, mirror, "config", "gc.autoPackLimit", "1")
+	standin.Git(t, mirror, "config", "fetch.unpackLimit", "1")
+	// Real git, killed by its own hook while it holds the lock.
+	pid, hook := filepath.Join(s.home, "pid"), mirror+"/hooks/pre-auto-gc"
+	write(t, hook, "#!/bin/sh\nkill -9 $(cat "+pid+")\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.wrap(`case "$*" in *maintenance*) echo $$ > `+pid+`;; esac`, time.Minute)
+	standin.Commit(t, s.p.Bare("alpha"), "refs/heads/main", "second")
+	s.sync(s.alpha)
+	standin.Await(t, "the kill", func() bool { return s.log.Count("the upkeep of "+s.alpha.Label()+" failed after ") == 1 })
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatal("the kill left no lock, so this test shows nothing:", err, s.log)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	s.use("git", time.Minute) // the next start
+	s.store.Sweep()
+	if _, err := os.Stat(lock); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("the lock is still there")
+	}
+}
