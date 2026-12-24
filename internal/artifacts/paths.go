@@ -1,11 +1,27 @@
-// Package artifacts is the read-through cache in front of qits-artifacts. So far
-// it holds what the proxy decides by a path alone, and the rewriting of npm's
-// tarball urls. Java: ArtifactPaths, PackumentRewriter.
+// Package artifacts is the read-through cache in front of qits-artifacts. Java:
+// ArtifactsProxy, ArtifactPaths, PackumentRewriter.
 //
-// Every path here is the raw one after /artifacts/<part>, never decoded and
+// # What happens to a request
+//
+// Proxy.ServeHTTP refuses what is no path of qits-artifacts, answers a Go lookup
+// that qits-artifacts could only refuse, and then goes one of two ways:
+//
+//   - A file that never changes (cacheable) comes from the store. When it is not
+//     held, one download fetches it for all who ask meanwhile: it is stored whole
+//     first and then sent to each of them, so none ever sees a part of it as the
+//     whole. The download belongs to no client and goes on when all have left.
+//   - Everything else is forwarded, every time, as it arrives. A JSON body is
+//     held instead, to point its tarball urls at this mirror.
+//
+// A file that the disk does not take or give is forwarded too, as long as nothing
+// of it was sent. Only what the upstream does wrong is an error for the client.
+//
+// # Paths
+//
+// Every path here is the raw one after /artifacts/registry, never decoded and
 // without its query. Ask in this order: refusal (400), foreignGoModule (404),
-// cacheable. Only a path that refusal let through may reach the others or the
-// store.
+// javaURI (400), cacheable. Only a path that refusal let through may reach the
+// others or the store.
 package artifacts
 
 import (
