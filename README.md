@@ -29,7 +29,9 @@ comment of `internal/app` has the order. Go's memory limit is set to 160 MiB, un
 `GOMEMLIMIT` is set: the container's 512 MiB are for the git children too. Measured, daemon and gits together:
 145 MB for eight clones at once, 160 MB for four package descriptions of 31 MB, 280 MB for these and eight image
 layers together. What can go past 512 MB is git: eight *shallow* clones at once of a repository of 120 MB and
-220,000 objects take 480 MB, under the Java daemon too.
+220,000 objects take 480 MB, 670 MB under the Java daemon, and with the four package descriptions 630 MB. Up to 80
+MB of this are the pack file in the page cache, which the kernel can take back. This is the sum of what the
+processes hold (PSS), taken outside a container: a measurement, no proof under a real limit.
 
 Every setting is a `QITS_MIRROR_NODE_*` variable. `internal/settings` is the list, with defaults and
 refusals. The runner sets them (`internal/nodemirror` of qits-system-runner-godaemon).
