@@ -15,3 +15,10 @@ node_modules/
 
 # Logs
 *.log
+
+# Generated CI reports and SBOMs
+.qits-reports/
+.sbom/
+
+# go build ./cmd/qits-mirror-node
+/qits-mirror-node
