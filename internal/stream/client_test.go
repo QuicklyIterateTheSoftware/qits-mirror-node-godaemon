@@ -45,6 +45,17 @@ func TestARedirectIsAnsweredAndNotFollowed(t *testing.T) {
 	}
 }
 
+func TestARedirectToWhatIsNoURLIsAnAnswerToo(t *testing.T) {
+	url := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://storage/%zz?signature=x")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	})
+	resp := get(t, newClient(t), url, Limits{})
+	if resp.StatusCode != 307 || resp.Header.Get("Location") != "http://storage/%zz?signature=x" {
+		t.Fatal(resp.StatusCode, resp.Header)
+	}
+}
+
 func TestNoProxyIsUsed(t *testing.T) {
 	if NewClient(ConnectLimit).Transport.(*http.Transport).Proxy != nil {
 		t.Fatal("the client would read the proxy variables")
