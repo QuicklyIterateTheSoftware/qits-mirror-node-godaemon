@@ -130,7 +130,8 @@ func (d *Directory) doubtDuplicates(repos []Repo, whole map[string]bool) {
 // The githost answers 200 and no rows for a project it does not know, just as
 // for one without repositories. It learns a slug only from the first write that
 // names it. So an empty answer to a slug is asked again by the project's id, and
-// an empty answer to an id that could not be asked twice is not whole.
+// a project without any repository is never whole: a mirror of it that nobody
+// needs costs some disk, a listing wrongly believed costs all of its clones.
 func (d *Directory) repositories(ctx context.Context, projectID, slug string) ([]Repo, bool, error) {
 	asked := projectID
 	if slug != "" {
@@ -140,8 +141,7 @@ func (d *Directory) repositories(ctx context.Context, projectID, slug string) ([
 	if err != nil {
 		return nil, false, err
 	}
-	switch {
-	case slug != "" && rows.whole && len(rows.objects) == 0:
+	if slug != "" && rows.whole && len(rows.objects) == 0 {
 		if rows, err = d.githostRows(ctx, projectID); err != nil {
 			return nil, false, err
 		}
@@ -149,9 +149,10 @@ func (d *Directory) repositories(ctx context.Context, projectID, slug string) ([
 			d.warn("the githost lists nothing for project %s but %d repositories for its id %s; using those",
 				slug, len(rows.objects), projectID)
 		}
-	case slug == "" && len(rows.objects) == 0:
-		d.warn("project %s has no usable slug and the githost lists nothing for its id; no mirror of it is removed",
-			projectID)
+	}
+	if len(rows.objects) == 0 {
+		// Not a warning: a project may well be empty, and it is read again and again.
+		d.c.Log.Info(fmt.Sprintf("the githost lists no repository for project %s; no mirror of it is removed", projectID))
 		rows.whole = false
 	}
 	var repos []Repo

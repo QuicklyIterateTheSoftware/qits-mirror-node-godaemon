@@ -74,9 +74,11 @@ no path segment (the entry is skipped), or when an id or a slug is there twice.
 **A project's repositories are not whole** when an entry has no `repository` object, no id or a name that
 is no path segment (the entry is skipped), when a repository's id or name is there twice (an id also
 across projects, then for both), when the project is listed twice and one of its answers is not whole, or
-when the answer is empty and the project has no usable slug.
+when it has no repository at all.
 
-An empty answer to a slug is asked again by the project's id. Empty both times is whole.
+An empty answer to a slug is asked again by the project's id, because the githost answers 200 and nothing
+for a project it does not know. Empty both times is still not whole: the mirrors of a project that was
+really emptied stay on disk until the project itself is gone, or has a repository again.
 
 ## Build and test
 
@@ -127,9 +129,9 @@ Everything not listed here is meant to be the same. A difference that is not her
 
 **Repository listing**: each of these deletes less than Java does, or ends a wait that Java did not.
 
-- No project at all, a project or repository listed twice, and an empty answer for a project without a
-  usable slug (it cannot be asked twice) count as not whole. Java took them for whole. The first would
-  have deleted every mirror of the node.
+- No project at all, a project without any repository, and a project or repository listed twice count as
+  not whole. Java took them for whole. The first would have deleted every mirror of the node, the second
+  every mirror of the project.
 - An id or a name that is a JSON number, boolean, object or array makes its row odd. Java took its text.
 - An answer that stalls for 60 s in its body fails the listing; Java's 60 s ended with the headers, and
   the listing then never came back. One over 32 MiB fails it too.

@@ -247,8 +247,7 @@ func TestAWholeListingMarksWhatItNoLongerNamesRemovable(t *testing.T) {
 func TestASkippedProjectRowKeepsEveryProjectTheListingDoesNotName(t *testing.T) {
 	s := newStand(t)
 	s.answer(projectsPath, 200, entries(project("a/b", "odd"), project(projectID, slug)))
-	s.rows(slug)
-	s.rows(projectID)
+	s.rows(slug, row("r-1", slug, "kept"))
 	c := s.list()
 	wantRemovable(t, c, projectID, "deleted", true)
 	wantRemovable(t, c, otherID, "anything", false)
@@ -368,7 +367,8 @@ func TestNoProjectsIsAnEmptyCatalogAndTheGithostIsNotAsked(t *testing.T) {
 	wantRemovable(t, c, projectID, "anything", false)
 }
 
-// Java: aProjectWithNoRepositoriesAddsNone
+// Java: aProjectWithNoRepositoriesAddsNone. New: nothing of it is removable, and
+// the projects listing stays whole; Java would have removed its mirrors.
 func TestAProjectWithNoRepositoriesAddsNone(t *testing.T) {
 	s := newStand(t)
 	s.oneProject()
@@ -376,7 +376,11 @@ func TestAProjectWithNoRepositoriesAddsNone(t *testing.T) {
 	s.answer(repositoriesPath(projectID), 200, `{"repositories":[],"entries":[],"wrapper":null}`)
 	c := s.list()
 	wantRepos(t, c.All())
-	wantRemovable(t, c, projectID, "deleted", true)
+	wantRemovable(t, c, projectID, "deleted", false)
+	wantRemovable(t, c, otherID, "anything", true)
+	if len(s.requests()) != 3 || !s.log.has("the githost lists no repository for project "+projectID+"; no mirror of it is removed") {
+		t.Error(s.requests())
+	}
 }
 
 // Java: aGithostThatIsDownFailsTheListing
