@@ -314,7 +314,8 @@ not name, or ends a wait that Java did not.
 
 - A stop waits, within its 6 s, until git, the downloads and the inventory sync have ended. Java waited for
   the event stream alone, up to 5 s, and its git children were killed with the container. Whoever still
-  waits for a file or for git is told that the mirror is stopping.
+  waits for a file or for git is told that the mirror is stopping. Answers that are being sent on the main port
+  get up to 2 s of the 6 to end, then they are cut.
 - A stop by a signal exits with 0. The Java daemon ended with 143 (seen on the JVM, not on the native binary).
 - The first token and the housekeeping of the artifacts volume begin after the listeners are up, not
   before.

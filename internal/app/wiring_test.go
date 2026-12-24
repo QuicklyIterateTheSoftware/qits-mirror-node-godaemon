@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -617,6 +618,47 @@ func (c *client) wantStopping(t *testing.T, status int) {
 func (c *client) rest() int64 {
 	n, _ := io.Copy(io.Discard, c)
 	return n
+}
+
+// The parts have stopped before net/http has sent what their handlers wrote. Here it
+// gets to that only once the listener takes no connection any more, which is the
+// latest that a stop can close it.
+func TestAStopSendsTheAnswersOfThoseWhoWaitedBeforeItClosesTheListener(t *testing.T) {
+	w := newWorld(t, "artifacts")
+	w.toRegistry.hold("/artifacts/maven/")
+	a, err := New(w.s, w.log.Logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	address, answer := a.main.socket.Addr().String(), a.main.server.Handler
+	a.main.server.Handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		answer.ServeHTTP(rw, r)
+		for {
+			c, err := net.Dial("tcp", address)
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+			time.Sleep(time.Millisecond)
+		}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() { ended <- a.Run(ctx) }()
+	download := connect(t, address, "/artifacts/registry"+jar)
+	forwarded := connect(t, address, "/artifacts/registry/artifacts/maven/maven/maven-metadata.xml")
+	w.toRegistry.awaitHeld(t, "/artifacts/maven/", 2)
+	cancel()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	download.wantStopping(t, 502)
+	forwarded.wantStopping(t, 503)
+	nothingLeft(t)
 }
 
 func TestAStopDuringTransfersCutsThemAndTheNextStartIsClean(t *testing.T) {

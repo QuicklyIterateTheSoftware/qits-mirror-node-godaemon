@@ -121,7 +121,8 @@ func (p *Proxy) Start() {
 
 // Stop breaks off every download, which deletes its unfinished file, and every
 // forwarded answer, and waits a moment for the downloads. Whoever still waits is
-// told that the mirror is stopping, so call it before the listeners are closed.
+// told that the mirror is stopping. Those answers may still be on their way when it
+// returns, so let the listener finish them before it is closed.
 func (p *Proxy) Stop() {
 	p.mu.Lock()
 	p.cancel()

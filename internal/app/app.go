@@ -23,8 +23,10 @@
 //   - git sync: the event stream first, up to streamLimit, because it is what asks
 //     for syncs; then the syncs, up to gitLimit.
 //
-// The main listener is closed last, so that the requests that wait get their 503.
-// The whole takes streamLimit and gitLimit at most.
+// The main listener is closed last, so that the requests that wait are told that the
+// mirror is stopping. That a part has stopped only means that their answers are on
+// the way: the listener takes nothing new, and gives them up to answerLimit. An
+// answer to a slow client is cut then. The whole takes stopLimit at most.
 package app
 
 import (
@@ -61,6 +63,12 @@ const (
 	streamLimit = 1 * time.Second
 	// gitLimit is for git children: 2 s after their SIGTERM they are killed.
 	gitLimit = 5 * time.Second
+	// answerLimit is for the main listener's last answers once the parts have stopped.
+	answerLimit = 2 * time.Second
+	// stopLimit is for all of it. What is left of it bounds answerLimit; whoever
+	// waited for a part has his answer by then, because only the git sync, for which
+	// no client waits, can take that long.
+	stopLimit = streamLimit + gitLimit
 )
 
 // App is a mirror that is about to run. The parts are nil where they are off.
@@ -256,7 +264,8 @@ func (a *App) Addresses() []string {
 }
 
 // Run serves until ctx ends, which is an orderly stop (nil), or until a listener
-// fails. Call it once, after Listen. Requests that are running are cut either way.
+// fails. Call it once, after Listen. The package comment says what becomes of the
+// requests that are running then.
 func (a *App) Run(ctx context.Context) error {
 	listeners := a.listeners()
 	ended := make(chan error, len(listeners))
@@ -296,6 +305,7 @@ func (a *App) start() {
 
 // stop ends everything; the package comment has the order and the limits.
 func (a *App) stop() {
+	began := time.Now()
 	var parts sync.WaitGroup
 	if a.images != nil {
 		parts.Go(func() {
@@ -322,7 +332,19 @@ func (a *App) stop() {
 		})
 	}
 	parts.Wait()
+	a.main.finish(min(answerLimit, stopLimit-time.Since(began)))
 	a.main.close()
+}
+
+// finish takes no request any more and waits for the answers that are being given,
+// for at most limit. A handler's end is not enough: net/http sends what it wrote
+// only after that.
+func (l *listener) finish(limit time.Duration) {
+	if l != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		_ = l.server.Shutdown(ctx) // its error is the limit's, and close cuts what is left
+	}
 }
 
 // close ends the listener and every connection. A nil one was never bound.

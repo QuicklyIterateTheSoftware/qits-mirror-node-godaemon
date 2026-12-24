@@ -100,7 +100,8 @@ func New(c Config) (*Server, error) {
 
 // Stop ends every git and waits for them, for at most limit; it answers whether
 // all have ended. Clients whose answer has begun are reset, those that wait and
-// those that come later are answered 503.
+// those that come later are answered 503. net/http may still have to send that when
+// Stop returns, so let the listener finish its answers before it is closed.
 func (s *Server) Stop(limit time.Duration) bool {
 	s.mu.Lock()
 	s.stop()
