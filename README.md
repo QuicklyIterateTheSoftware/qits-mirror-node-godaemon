@@ -52,7 +52,8 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/artifacts` | the artifacts part; so far which paths it refuses, caches and answers itself, and the rewriting of tarball urls | `ArtifactPaths`, `PackumentRewriter` |
 | `internal/artifactstore` | the artifacts volume; its package comment is the format | `ArtifactStore`, `InventorySync.heldFiles` |
 | `internal/imagestore` | the image cache's disk; its package comment says how to answer a request from it | `ImageStore` |
-| `internal/images` | so far the way to the registry: login, redirects, retries | `RegistryUpstream` |
+| `internal/images` | the images part: `Server` answers `/v2/`, `RegistryUpstream` is the way to the registry with login, redirects and retries | `ImageHttpServer`, `RegistryUpstream` |
+| `internal/standin` | tests only: the platform's registry on loopback ports | `StandInRegistry` |
 | `internal/platform` | which repositories exist, and which mirrors may be deleted | `ProjectsDirectory`, `Catalog`, `Repo` |
 | `internal/events` | the event stream | `EventFollower`, `SseParser`, `RepoEvent` |
 | `internal/gitsync` | the queue of syncs and removals | `SyncQueue` |
@@ -195,3 +196,9 @@ Everything not listed here is meant to be the same. A difference that is not her
 - The token request's 30 s include the answer's body, the answer may have 1 MiB, and a token is kept
   for a year at most.
 - Only the refused token is dropped, not one that another request has fetched meanwhile.
+- A digest is pinned for the whole request. A blob larger than the whole limit therefore reaches
+  those who waited for its fill, and the next fill evicts it. In Java its own fill did, before they had it.
+- A client that takes nothing of a held file for 10 minutes is cut. Java had no limit there.
+- A held file that cannot be opened is answered 502. Java never answered.
+- Behind `failed: ` in a refusal or a log line stands Go's wording. A path with raw bytes beyond ASCII is
+  quoted as UTF-8, Java quoted it as Latin-1.
