@@ -471,6 +471,8 @@ func TestARetryEndsWithTheRepository(t *testing.T) {
 	w := newWorld(t, "git", "")
 	a, gone := w.repo("r-a", "alpha"), w.repo("r-gone", "gone")
 	w.p.Seed("alpha")
+	made := w.node.created
+	w.node.created = made.Add(-time.Hour)
 	w.node.Start()
 	w.reads(whole([]platform.Repo{a, gone}, w.p.ProjectID), false)
 	if got := w.node.NotReadyBecause(); got != "initial sync: 1 of 2 repositories held" {
@@ -478,8 +480,69 @@ func TestARetryEndsWithTheRepository(t *testing.T) {
 	}
 	w.reads(whole([]platform.Repo{a}, w.p.ProjectID), false)
 	standin.Await(t, "the last retry", func() bool { w.node.mu.Lock(); defer w.node.mu.Unlock(); return len(w.node.retries) == 0 })
-	if w.log.Count("initial sync complete: 1 repositories held after 0 s") != 1 {
-		t.Error(w.log)
+	const complete = "initial sync complete: 1 repositories held after "
+	if w.log.Count(complete) != 1 {
+		t.Fatal(w.log)
+	}
+	// How long it took is the machine's affair.
+	_, after, _ := strings.Cut(w.log.String(), complete)
+	var seconds int64
+	if _, err := fmt.Sscanf(after, "%d s", &seconds); err != nil || seconds < 3600 || seconds > 3600+int64(time.Since(made).Seconds()) {
+		t.Error(seconds, err, w.log)
+	}
+}
+
+// A clone may take longer than the wait before it. The timer of the last failure
+// must not earn one more clone right after the one that runs.
+func TestARunningCloneIsTheRetry(t *testing.T) {
+	w := newWorld(t, "git", "")
+	a := w.repo("r-a", "alpha")
+	reached, release := make(chan struct{}, 100), make(chan struct{})
+	w.p.Intercept(func(rw http.ResponseWriter, _ *http.Request) bool {
+		reached <- struct{}{}
+		<-release
+		rw.WriteHeader(503)
+		return true
+	})
+	w.listing(whole([]platform.Repo{a}, w.p.ProjectID))
+	w.node.Start()
+	<-reached
+	w.node.Frame(push("r-a"))
+	release <- struct{}{}
+	<-reached // the push's clone, begun right after the first one failed
+	time.Sleep(300 * time.Millisecond)
+	w.node.queue.mu.Lock()
+	again := w.node.queue.jobs[a.RelativePath()].again
+	w.node.queue.mu.Unlock()
+	close(release)
+	if again || w.log.Count("clone of ") != 1 {
+		t.Error("a clone is asked for while its retry runs", w.log)
+	}
+	standin.Await(t, "the next retry", func() bool { return w.log.Count("clone of ") >= 3 })
+}
+
+// The timer asked for the clone, and then the repository left the listing.
+func TestARetryThatWaitsWhileItsRepositoryLeavesTheListingIsForgotten(t *testing.T) {
+	w := newScripted(t)
+	w.makeHeld(alpha, beta)
+	w.reads(whole([]platform.Repo{alpha, beta, gamma}, "p1", "p2"), false)
+	hold := w.control + "/hold"
+	touch(t, hold)
+	w.node.Frame(push("r-alpha"))
+	w.node.Frame(push("r-beta"))
+	standin.Await(t, "both workers to be busy", func() bool { return w.has("started-alpha") && w.has("started-beta") })
+	standin.Await(t, "the retry", func() bool { return w.node.queue.Busy(gamma) })
+	w.listing(whole([]platform.Repo{alpha, beta}, "p1", "p2"))
+	w.node.refresh(false)
+	standin.Await(t, "the new listing", func() bool { return w.log.Count("the listing names 2 repositories") == 1 })
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	w.idle()
+	w.node.mu.Lock()
+	defer w.node.mu.Unlock()
+	if len(w.node.retries) != 0 {
+		t.Error("a retry of a repository that is gone is left", w.log)
 	}
 }
 
@@ -654,12 +717,17 @@ func TestARenameMovesTheMirrorAndASwapOfNamesSwapsTheContent(t *testing.T) {
 func TestAJobOfAnOlderListingDoesNothing(t *testing.T) {
 	w := newScripted(t)
 	w.makeHeld(alpha)
+	w.node.c.FirstRetry = time.Hour
 	w.reads(whole([]platform.Repo{alpha}, "p1"), false)
+	w.node.retryLater(alpha)
 	w.node.queue.Request(platform.Repo{ID: "r-alpha", ProjectID: "p1", Name: "before-its-rename"})
 	w.node.queue.Request(platform.Repo{ID: "r-former", ProjectID: "p1", Name: "alpha"})
 	w.idle()
 	if w.fetchCount() != 0 || there(w.data+"/p1/before-its-rename.git") {
 		t.Error(w.fetches())
+	}
+	if w.node.retries["r-alpha"] == nil {
+		t.Error("a job of the old name ended the retry of the new one")
 	}
 }
 

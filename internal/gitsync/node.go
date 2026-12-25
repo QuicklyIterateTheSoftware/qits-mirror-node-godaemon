@@ -338,8 +338,10 @@ func (n *Node) syncOne(ctx context.Context, repo platform.Repo) {
 	if !names(n.newest(), repo) {
 		// Asked on an older listing's account. A clone now would only bring back what
 		// was just removed.
+		n.forgetUnlisted(repo.ID)
 		return
 	}
+	n.pauseRetry(repo.ID)
 	held, err := n.c.Store.Sync(ctx, repo)
 	if ctx.Err() != nil {
 		return
@@ -373,14 +375,41 @@ func (n *Node) retryLater(repo platform.Repo) {
 	n.c.Log.Info(fmt.Sprintf("cloning %s again in %d s", repo.Label(), int64(r.delay.Seconds())))
 	r.timer = time.AfterFunc(r.delay, func() {
 		if !n.requestNamed(func(c *platform.Catalog) (platform.Repo, bool) { return c.ByID(repo.ID) }) {
-			n.forgetRetry(repo.ID)
+			n.forgetUnlisted(repo.ID)
 		}
 	})
+}
+
+// pauseRetry stops the timer when a sync begins, because that sync is the retry. A
+// timer that fired meanwhile would earn one more run right after it, and clones
+// that take longer than the delay would follow each other without any wait.
+func (n *Node) pauseRetry(id string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if r := n.retries[id]; r != nil {
+		r.timer.Stop()
+	}
+}
+
+// forgetUnlisted ends the retries of a repository that the newest listing does not
+// name. One that it names, renamed perhaps, keeps its timer: a newer job may have
+// set it.
+func (n *Node) forgetUnlisted(id string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, listed := n.catalog.ByID(id); !listed {
+		n.forget(id)
+	}
 }
 
 func (n *Node) forgetRetry(id string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.forget(id)
+}
+
+// forget is called under the lock.
+func (n *Node) forget(id string) {
 	if r := n.retries[id]; r != nil {
 		r.timer.Stop()
 		delete(n.retries, id)
