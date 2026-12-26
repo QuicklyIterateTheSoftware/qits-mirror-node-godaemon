@@ -28,6 +28,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/artifactstore"
 )
 
 var (
@@ -46,7 +48,7 @@ var (
 	// baselineBlob is a picture baseline, named by the sha256 of its bytes. A web
 	// app's release reads thousands of them (qits-5367). It is this one repository
 	// only: the other blobs, a CI run's caches and artifacts, may be large and are
-	// read once, and the registry part of the cache has no size cap.
+	// read once.
 	baselineBlob = regexp.MustCompile(`^/artifacts/api/repositories/ci-baselines/blobs/([0-9a-f]{64})$`)
 )
 
@@ -150,6 +152,16 @@ func baselineDigest(path string) string {
 		return blob[1]
 	}
 	return ""
+}
+
+// partOf is the half of the store that keeps path. The baselines are in the capped
+// one: they grow by hundreds of MB a day, and qits-artifacts neither deletes them
+// nor lists them for the inventory sync, which keeps the other half small.
+func partOf(path string) artifactstore.Part {
+	if baselineDigest(path) != "" {
+		return artifactstore.Mirror
+	}
+	return artifactstore.Registry
 }
 
 // cacheable is whether path names a file that never changes once it is

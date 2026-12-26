@@ -126,6 +126,9 @@ func TestABaselineBlobIsFetchedOnceAndItsJSONIsNeverRewritten(t *testing.T) {
 	if m.hits(blob) != 1 {
 		t.Error(m.hits(blob))
 	}
+	if _, err := os.Stat(filepath.Join(m.proxy.Store.Root(), "mirror", blob)); err != nil {
+		t.Error("not in the capped part: ", err)
+	}
 
 	m.answer(baselines, 200, "application/json", "[]")
 	for range 2 {

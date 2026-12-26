@@ -106,7 +106,8 @@ The inventory sync reads two paged lists of qits-artifacts: its files, for the a
   for,
 - what is being served or filled, and what the disk does not let go (both count as `in use`),
 - a `.md5`, `.sha1`, `.sha256` or `.sha512` whose file is listed, because qits-artifacts lists none,
-- hidden files, and everything in `mirror/`.
+- hidden files, and everything in `mirror/`. That holds the picture baselines, which qits-artifacts neither
+  lists nor deletes; over `QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES` the least recently read ones go.
 
 **Nothing at all is deleted on a list's account**, and a WARN says why, when any of its pages
 

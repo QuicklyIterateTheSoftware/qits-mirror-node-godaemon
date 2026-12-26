@@ -77,7 +77,7 @@ func (p *Proxy) fromCache(w http.ResponseWriter, r *http.Request, path string) b
 // fromDisk answers with the held file: always the whole, whatever part or
 // version of it was asked for. After an error nothing was sent.
 func (p *Proxy) fromDisk(w http.ResponseWriter, r *http.Request, path string) error {
-	hit, err := p.Store.Open(artifactstore.Registry, path)
+	hit, err := p.Store.Open(partOf(path), path)
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (p *Proxy) fetch(ctx context.Context, path string) outcome {
 
 func (p *Proxy) download(path string) outcome {
 	// One that ended just before this one began may have brought it.
-	if hit, err := p.Store.Open(artifactstore.Registry, path); err == nil {
+	if hit, err := p.Store.Open(partOf(path), path); err == nil {
 		_ = hit.Close()
 		return outcome{stored: true}
 	}
@@ -204,7 +204,7 @@ func (e *diskError) Error() string { return e.err.Error() }
 
 // store puts the answer's body in place once it is whole.
 func (p *Proxy) store(path string, resp *http.Response) (int64, error) {
-	file, err := p.Store.Create(artifactstore.Registry, path)
+	file, err := p.Store.Create(partOf(path), path)
 	if err != nil {
 		return 0, &diskError{err}
 	}

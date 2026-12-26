@@ -323,7 +323,7 @@ func (m *mirror) status(method, target string) int {
 }
 
 func (m *mirror) held(path string) bool {
-	hit, err := m.proxy.Store.Open(artifactstore.Registry, path)
+	hit, err := m.proxy.Store.Open(partOf(path), path)
 	if err != nil {
 		return false
 	}
