@@ -23,19 +23,22 @@ func NewClient(connect time.Duration) *http.Client {
 			DialContext:         (&net.Dialer{Timeout: connect}).DialContext,
 			TLSHandshakeTimeout: connect,
 			DisableCompression:  true,
-			ForceAttemptHTTP2:   true,
 			MaxIdleConnsPerHost: 32,
 			IdleConnTimeout:     30 * time.Second,
-			// One HTTP/2 connection carries every request to a host. Without a ping,
-			// one that died silently would fail each of them until TCP gives up.
-			// And what it may send ahead of a slow reader waits in memory, by default
-			// 4 MiB for each answer. There is no limit for the connection as a whole:
-			// with one, enough stalled clients would hold up every other answer.
-			HTTP2: &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second,
-				MaxReceiveBufferPerStream: 1 << 20},
+			// HTTP/1.1 only: every request has its own connection, because one TCP
+			// connection through the gateway carries about 0.6 MB/s (qits-5360), so
+			// parallel fetches need parallel connections. A dead connection fails only
+			// its own request, which Do's head and idle limits already bound.
+			Protocols: http1Only(),
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+func http1Only() *http.Protocols {
+	p := new(http.Protocols)
+	p.SetHTTP1(true)
+	return p
 }
 
 // Limits bound one request to an upstream. Zero is no limit.
@@ -116,7 +119,7 @@ func (b *body) Read(p []byte) (int, error) {
 		return b.ReadCloser.Read(p)
 	}
 	if b.timer == nil {
-		// Cancelling the request is what wakes a blocked read, on HTTP/1 and HTTP/2.
+		// Cancelling the request is what wakes a blocked read, on HTTP/1.
 		b.timer = time.AfterFunc(b.idle, b.cancel)
 	} else {
 		b.timer.Reset(b.idle)

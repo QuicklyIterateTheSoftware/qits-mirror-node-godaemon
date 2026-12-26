@@ -5,7 +5,7 @@
 // # Asking an upstream
 //
 // NewClient's client changes nothing on the way: no gzip of its own, no
-// redirect followed, no proxy, HTTP/2 where the upstream has it. It has no
+// redirect followed, no proxy, HTTP/1.1 only, so parallel requests use parallel connections. It has no
 // overall time limit, because a large file may take an hour. Send every request
 // through Do instead of client.Do: Limits.Head bounds the wait for the answer's
 // headers, Limits.Idle each wait for the next bytes of its body.

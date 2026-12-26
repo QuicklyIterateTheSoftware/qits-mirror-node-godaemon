@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -75,43 +75,53 @@ func secure(t *testing.T, h http.HandlerFunc) (string, *http.Client) {
 	return s.URL, client
 }
 
-func TestHTTP2IsSpokenWhereTheUpstreamHasIt(t *testing.T) {
+func TestAnHTTP2UpstreamIsAskedOverHTTP11(t *testing.T) {
 	url, client := secure(t, func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, r.Proto) })
-	body, _ := io.ReadAll(get(t, client, url, Limits{Idle: patience}).Body)
-	if string(body) != "HTTP/2.0" {
-		t.Fatalf("%s", body)
+	resp := get(t, client, url, Limits{Idle: patience})
+	body, _ := io.ReadAll(resp.Body)
+	if resp.ProtoMajor != 1 || string(body) != "HTTP/1.1" {
+		t.Fatal(resp.Proto, string(body))
 	}
 }
 
-// What the upstream may send ahead of a slow reader stays in the daemon's memory,
-// once per answer. Many that wait must also not hold up another on the connection.
-func TestAnAnswerThatWaitsHoldsLittleMemoryAndHoldsUpNoOther(t *testing.T) {
-	const waiting = 40
-	var sent atomic.Int64
+// Every request opens a connection of its own: the handler answers only once all
+// have arrived, which one shared connection would not allow to happen.
+func TestParallelRequestsUseParallelConnections(t *testing.T) {
+	const parallel = 8
+	var arrived sync.WaitGroup
+	arrived.Add(parallel)
+	all := make(chan struct{})
+	go func() { arrived.Wait(); close(all) }()
 	url, client := secure(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/other" {
-			_, _ = w.Write(make([]byte, 8<<20))
-			return
-		}
-		for chunk := make([]byte, 64<<10); ; {
-			n, err := w.Write(chunk)
-			if sent.Add(int64(n)); err != nil {
-				return
-			}
+		arrived.Done()
+		select {
+		case <-all:
+			_, _ = io.WriteString(w, "ok")
+		case <-time.After(patience):
+			http.Error(w, "the others did not arrive", http.StatusGatewayTimeout)
 		}
 	})
-	for range waiting {
-		get(t, client, url, Limits{})
+	failed := make(chan string, parallel)
+	var done sync.WaitGroup
+	for range parallel {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			resp, err := Do(client, request(t, t.Context(), url), Limits{Head: 2 * patience, Idle: patience})
+			if err != nil {
+				failed <- err.Error()
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if body, _ := io.ReadAll(resp.Body); string(body) != "ok" {
+				failed <- resp.Status
+			}
+		}()
 	}
-	for before := int64(-1); before != sent.Load(); { // until none can send any more
-		before = sent.Load()
-		time.Sleep(500 * time.Millisecond)
-	}
-	if ahead := sent.Load() / waiting; ahead > 5<<18 {
-		t.Errorf("%d bytes ahead of each reader", ahead)
-	}
-	if body, err := io.ReadAll(get(t, client, url+"/other", Limits{Idle: patience}).Body); len(body) != 8<<20 || err != nil {
-		t.Error(len(body), err)
+	done.Wait()
+	close(failed)
+	for f := range failed {
+		t.Error(f)
 	}
 }
 
@@ -234,7 +244,7 @@ func TestAnUpstreamThatStopsSendingEndsAtTheIdleLimit(t *testing.T) {
 	idles(t, upstream(t, stopsAfterTheFirstBytes(ended)), newClient(t), ended)
 }
 
-func TestAnHTTP2UpstreamThatStopsSendingEndsAtTheIdleLimit(t *testing.T) {
+func TestATLSUpstreamThatStopsSendingEndsAtTheIdleLimit(t *testing.T) {
 	ended := make(chan struct{})
 	url, client := secure(t, stopsAfterTheFirstBytes(ended))
 	idles(t, url, client, ended)

@@ -157,9 +157,9 @@ Everything not listed here is meant to be the same. A difference that is not her
 - An answer that cannot be finished ends in a TCP reset. Java closed the connection, which an HTTP/1.0
   client without a `Content-Length` takes for the end of the file.
 - The connect limit also bounds the TLS handshake.
-- An HTTP/2 connection to an upstream is pinged after 30 s of silence, so that a dead one is replaced.
-- Over HTTP/2 an upstream may send 1 MiB of each answer ahead of a slow client. Java allowed 32 MiB for all
-  answers of a connection together, so that enough stalled clients held up every other one.
+- Upstreams are asked over HTTP/1.1 only, each request on its own connection: one TCP connection through the
+  gateway carries about 0.6 MB/s (qits-5360), so parallel fetches need parallel connections. A dead connection
+  fails only its own request, which the head and idle limits bound.
 
 **Token**
 
