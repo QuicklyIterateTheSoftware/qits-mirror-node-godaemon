@@ -5,10 +5,10 @@ go 1.27.0
 require (
 	github.com/pact-foundation/pact-go/v2 v2.9.1
 	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261226.122213
-	qits.wohlben.eu/qits-githost-golden-masters v0.20261226.120105
+	qits.wohlben.eu/qits-githost-golden-masters v0.20261226.213819
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261226.175548
-	qits.wohlben.eu/qits-integrations-golib v0.20261226.205528
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261226.101742
+	qits.wohlben.eu/qits-integrations-golib v0.20261226.213140
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261226.225243
 )
 
 require (
