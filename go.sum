@@ -51,8 +51,8 @@ gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c h1:Hei/4ADfdWqJk1ZMxUNpqntN
 gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c/go.mod h1:JHkPIbrfpd72SG/EVd6muEfDQjcINNoR0C8j2r3qZ4Q=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
-qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261225.104310 h1:1CanBiQ+o3JLY0PKPh1GFLmEkXxYt/I84lnNr5EG/sg=
-qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261225.104310/go.mod h1:8SjnLi1gx16k8ld48NqxRRCC16vqhLtXbigdI9FUl8U=
+qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261226.122213 h1:/gGeQcmt/VgsF8xKMp9Ln2f/sj9/dKuSrHIa0Tfe5hQ=
+qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261226.122213/go.mod h1:8SjnLi1gx16k8ld48NqxRRCC16vqhLtXbigdI9FUl8U=
 qits.wohlben.eu/qits-githost-golden-masters v0.20261226.120105 h1:h3GDg8xtT/GezmW6HDs0PyMS2vtaT8wnZL7Q+Qv5uLQ=
 qits.wohlben.eu/qits-githost-golden-masters v0.20261226.120105/go.mod h1:4J1X4u2pCFRMZ0G6jizptH9cMVMBrfjPFcZJrH7OtZM=
 qits.wohlben.eu/qits-idp-golden-masters v0.20261225.182454 h1:Ykvny/QqBVL3lNEX/W645nCjVFtX/q1PP7R8nn41vXk=
