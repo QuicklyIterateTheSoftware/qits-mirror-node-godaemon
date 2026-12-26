@@ -42,6 +42,12 @@ var (
 	// "R"). go also asks @v/<query>.info for a branch or a commit, and that moves.
 	goVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)` +
 		`(-[0-9a-z!-]+(\.[0-9a-z!-]+)*)?(\+incompatible)?$`)
+
+	// baselineBlob is a picture baseline, named by the sha256 of its bytes. A web
+	// app's release reads thousands of them (qits-5367). It is this one repository
+	// only: the other blobs, a CI run's caches and artifacts, may be large and are
+	// read once, and the registry part of the cache has no size cap.
+	baselineBlob = regexp.MustCompile(`^/artifacts/api/repositories/ci-baselines/blobs/([0-9a-f]{64})$`)
 )
 
 // relayed is whether path is PyPI's or Hugging Face's. These are never cached
@@ -137,13 +143,26 @@ func unescapeGo(escaped string) (string, bool) {
 	return out.String(), true
 }
 
+// baselineDigest is the sha256 that the bytes of a picture baseline must have, ""
+// for every other path.
+func baselineDigest(path string) string {
+	if blob := baselineBlob.FindStringSubmatch(path); blob != nil {
+		return blob[1]
+	}
+	return ""
+}
+
 // cacheable is whether path names a file that never changes once it is
 // published. The cache forgets nothing by itself, so a file that moves would be
 // served old for ever; whatever is not recognised is therefore asked for every
-// time. It goes by the shape of the file, not by the repository.
+// time. It goes by the shape of the file, not by the repository; baselineBlob is
+// the exception.
 func cacheable(path string, hasQuery bool) bool {
 	if hasQuery || strings.Contains(path, "%") || relayed(path) || !ascii(path) {
 		return false
+	}
+	if baselineDigest(path) != "" {
+		return true
 	}
 	segments := strings.Split(strings.TrimRight(path[1:], "/"), "/")
 	n := len(segments)

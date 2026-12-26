@@ -5,7 +5,8 @@ serves what the node's builds read most. It has three independent parts:
 
 - **git**: bare mirrors of the platform's repositories, served read-only over HTTP and kept fresh by
   the event stream.
-- **artifacts**: a read-through cache in front of qits-artifacts (Maven, npm, Go).
+- **artifacts**: a read-through cache in front of qits-artifacts (Maven, npm, Go, and the
+  picture baselines of web app releases: the blobs of its repository `ci-baselines`).
 - **images**: a read-through cache for the container images the node's builder pulls.
 
 It is the port of `qits-mirror-node-daemon` (Java) under work item qits-5049: the same settings, exit

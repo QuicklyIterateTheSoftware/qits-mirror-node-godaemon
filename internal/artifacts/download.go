@@ -2,6 +2,8 @@ package artifacts
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -207,7 +209,11 @@ func (p *Proxy) store(path string, resp *http.Response) (int64, error) {
 		return 0, &diskError{err}
 	}
 	defer file.Discard()
-	written, err := stream.Copy(file, resp.Body)
+	body, digest, sum := io.Reader(resp.Body), baselineDigest(path), sha256.New()
+	if digest != "" {
+		body = io.TeeReader(body, sum)
+	}
+	written, err := stream.Copy(file, body)
 	if disk, ok := errors.AsType[*stream.WriteError](err); ok {
 		return written, &diskError{disk.Err}
 	}
@@ -216,6 +222,9 @@ func (p *Proxy) store(path string, resp *http.Response) (int64, error) {
 	}
 	if resp.ContentLength >= 0 && written != resp.ContentLength {
 		return written, fmt.Errorf("the upstream sent %d of %d bytes", written, resp.ContentLength)
+	}
+	if got := hex.EncodeToString(sum.Sum(nil)); digest != "" && got != digest {
+		return written, fmt.Errorf("the upstream sent bytes whose sha256 is %s", got)
 	}
 	if err := file.Commit(resp.Header.Get("Content-Type")); err != nil {
 		return written, &diskError{err}

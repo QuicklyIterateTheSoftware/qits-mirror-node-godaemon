@@ -101,6 +101,33 @@ func TestWhatIsUnknownQueriedOrHiddenIsNotCached(t *testing.T) {
 		"/a.jar")
 }
 
+// baselines is the blob list of the repository; a blob is below it.
+const baselines = "/artifacts/api/repositories/ci-baselines/blobs"
+
+// ArtifactPathsTest.onlyTheBlobsOfTheBaselinesRepositoryAreCached
+func TestOnlyTheBlobsOfTheBaselinesRepositoryAreCached(t *testing.T) {
+	id := strings.Repeat("0123456789abcdef", 4)
+	classified(t, true, baselines+"/"+id)
+	if cacheable(baselines+"/"+id, true) {
+		t.Error("with a query")
+	}
+	classified(t, false,
+		baselines,
+		baselines+"/"+id[1:],
+		baselines+"/"+id+"0",
+		baselines+"/"+strings.ToUpper(id),
+		baselines+"/g"+id[1:],
+		baselines+"/%30"+id[1:],
+		baselines+"/"+id+"/",
+		baselines+"/"+id+"/x",
+		baselines+"/"+id+"\n",
+		"/x"+baselines+"/"+id,
+		"/artifacts/api/repositories/ci-screenshots/blobs/"+id,
+		"/artifacts/api/repositories/ci-baselines-2/blobs/"+id,
+		"/artifacts/api/repositories/ci-baselines/files/"+id,
+		"/artifacts/api/inventory/files")
+}
+
 // ArtifactPathsTest.traversalAbsolutePathsAndEncodedSlashesAreRefused
 func TestTraversalAbsolutePathsAndEncodedSlashesAreRefused(t *testing.T) {
 	for _, path := range []string{

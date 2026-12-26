@@ -38,6 +38,18 @@ func TestACompleteInventoryDeletesWhatItNoLongerNamesAndKeepsTheRest(t *testing.
 	}
 }
 
+func TestABaselineBlobIsKeptWhileItIsListed(t *testing.T) {
+	w := newWorld(t)
+	const blobs = "/artifacts/api/repositories/ci-baselines/blobs/"
+	kept, gone := w.cached(blobs+hexOf("a"), old), w.cached(blobs+hexOf("b"), old)
+	w.files(jar, blobs+hexOf("a"), blobs+hexOf("c"))
+
+	w.want(w.syncRegistry(), 1, 1, 0, 0)
+
+	w.stays(kept)
+	w.goes(gone, w.typeOf(blobs+hexOf("b")))
+}
+
 func TestAChecksumIsKeptWhileTheFileItBelongsToIsListed(t *testing.T) {
 	w := newWorld(t)
 	var kept, gone []string

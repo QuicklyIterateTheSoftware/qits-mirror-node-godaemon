@@ -3,6 +3,8 @@ package artifacts
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"math/rand"
@@ -101,6 +103,50 @@ func TestMetadataAndPackumentsAreForwardedEveryTimeWithTarballsPointedAtTheMirro
 	if m.hits(tarball) != 1 {
 		t.Error(m.hits(tarball))
 	}
+}
+
+func baselineOf(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return baselines + "/" + hex.EncodeToString(sum[:])
+}
+
+// ArtifactsProxyTest.aBaselineBlobIsFetchedOnceAndItsJsonIsNeverRewritten
+func TestABaselineBlobIsFetchedOnceAndItsJSONIsNeverRewritten(t *testing.T) {
+	m := newMirror(t)
+	body := packument(m.URL) // as a forwarded answer its tarball url would change
+	blob := baselineOf(body)
+	m.answer(blob, 200, "application/json", body)
+	for range 2 {
+		got := m.get(blob)
+		got.is(t, 200, body)
+		if got.header.Get("Content-Type") != "application/json" {
+			t.Error(got.header)
+		}
+	}
+	if m.hits(blob) != 1 {
+		t.Error(m.hits(blob))
+	}
+
+	m.answer(baselines, 200, "application/json", "[]")
+	for range 2 {
+		m.get(baselines).is(t, 200, "[]")
+	}
+	if m.hits(baselines) != 2 {
+		t.Error("the list was cached")
+	}
+}
+
+// ArtifactsProxyTest.aBaselineBlobWithOtherBytesThanItsNameSaysIsNotKept
+func TestABaselineBlobWithOtherBytesThanItsNameSaysIsNotKept(t *testing.T) {
+	m := newMirror(t)
+	blob := baselineOf("a picture")
+	m.answer(blob, 200, "image/png", "a pixture")
+	if got := m.get(blob); got.status != 502 || !strings.Contains(got.body, "sha256") {
+		t.Error(got)
+	}
+	m.nothingLeft(blob)
+	m.answer(blob, 200, "image/png", "a picture")
+	m.get(blob).is(t, 200, "a picture")
 }
 
 const (
