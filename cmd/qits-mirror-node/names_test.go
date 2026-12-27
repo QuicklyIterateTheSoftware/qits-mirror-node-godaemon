@@ -198,7 +198,7 @@ func TestANameServerThatFallsSilentEndsTheProcessWithOne(t *testing.T) {
 		t.Fatal(code)
 	}
 	out := p.out.String()
-	last := out[strings.LastIndex(strings.TrimSpace(out), "\n")+1:]
+	last := out[strings.LastIndex(out, "\ntime=")+1:] // a build with coverage adds a line of its own
 	if !strings.Contains(last, "qits-mirror-node: the name server check has failed for ") || !strings.Contains(last, ". Exiting.") {
 		t.Errorf("the last line is %s", last)
 	}
