@@ -8,9 +8,13 @@
 // nothing, so whatever fails in it leaves nothing behind. Listen binds the
 // listeners, all or none. Run serves, and only then starts what runs by itself:
 // the first token and the housekeeping of the artifacts, the inventory sync, the
-// git sync, the event stream. So /live answers while the parts are getting ready.
+// git sync, the event stream, the watch over the name servers. So /live answers
+// while the parts are getting ready.
 //
 // # Stop
+//
+// Run stops on a signal, when a listener fails, and when no name server has answered
+// for minutes (names.Watch). The stop is the same each time.
 //
 // Docker kills the container 10 s after its SIGTERM. The parts stop side by side,
 // each within a limit of its own, however git, the disk, the platform and the
@@ -21,7 +25,9 @@
 //   - artifacts: up to 2 s, then it has told whoever waited that it is stopping;
 //   - git over HTTP: up to gitLimit, for a git that must be killed;
 //   - git sync: the event stream first, up to streamLimit, because it is what asks
-//     for syncs; then the syncs, up to gitLimit.
+//     for syncs; then the syncs, up to gitLimit;
+//   - the watch over the name servers: at once, also in the middle of a check, and up
+//     to watchLimit.
 //
 // The main listener is closed last, so that the requests that wait are told that the
 // mirror is stopping. That a part has stopped only means that their answers are on
@@ -52,6 +58,7 @@ import (
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/images"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/imagestore"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/inventory"
+	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/names"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/platform"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/settings"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/stream"
@@ -61,6 +68,8 @@ import (
 const (
 	// streamLimit is for the event stream, which ends as soon as it is told to.
 	streamLimit = 1 * time.Second
+	// watchLimit is for the watch over the name servers, which ends as soon.
+	watchLimit = 1 * time.Second
 	// gitLimit is for git children: 2 s after their SIGTERM they are killed.
 	gitLimit = 5 * time.Second
 	// answerLimit is for the main listener's last answers once the parts have stopped.
@@ -80,6 +89,10 @@ type App struct {
 	artifacts *artifacts.Proxy
 	images    *images.Server
 	inventory *inventory.Sync // nil with git alone
+
+	watch   names.Watch
+	unwatch context.CancelFunc
+	watched chan error // the watch's error, if it has one; closed when it has ended
 
 	main, image *listener
 }
@@ -102,7 +115,7 @@ type listener struct {
 // New makes the directories and opens the stores of the parts that are on, and
 // starts nothing. Its error is a sentence for a start that must not be tried
 // again unchanged (exit 2).
-func New(s settings.Settings, log *slog.Logger) (*App, error) {
+func New(s settings.Settings, watch names.Watch, log *slog.Logger) (*App, error) {
 	if s.Git {
 		if err := os.MkdirAll(s.DataDir, 0o777); err != nil {
 			return nil, fmt.Errorf("the data directory %s cannot be created (%w)", s.DataDir, err)
@@ -129,7 +142,7 @@ func New(s settings.Settings, log *slog.Logger) (*App, error) {
 	client := stream.NewClient(stream.ConnectLimit)
 	tokens := token.New(token.Config{Client: client, URL: s.TokenURL, ClientID: s.ClientID,
 		ClientSecret: s.ClientSecret, Audience: s.Audience})
-	a := &App{settings: s, log: log}
+	a := &App{settings: s, watch: watch, log: log}
 	var err error
 	if s.Git {
 		if a.git, err = newGitPart(s, client, tokens, log); err != nil {
@@ -264,8 +277,8 @@ func (a *App) Addresses() []string {
 }
 
 // Run serves until ctx ends, which is an orderly stop (nil), or until a listener
-// fails. Call it once, after Listen. The package comment says what becomes of the
-// requests that are running then.
+// fails or the watch over the name servers gives up. Call it once, after Listen. The
+// package comment says what becomes of the requests that are running then.
 func (a *App) Run(ctx context.Context) error {
 	listeners := a.listeners()
 	ended := make(chan error, len(listeners))
@@ -277,17 +290,16 @@ func (a *App) Run(ctx context.Context) error {
 	var failed error
 	select {
 	case <-ctx.Done():
-	case failed = <-ended:
+	case err := <-ended:
 		running--
+		failed = fmt.Errorf("a listener failed (%w)", err)
+	case failed = <-a.watched:
 	}
 	a.stop()
 	for range running {
 		<-ended
 	}
-	if failed != nil {
-		return fmt.Errorf("a listener failed (%w)", failed)
-	}
-	return nil
+	return failed
 }
 
 // start begins what runs by itself. Nothing of it waits.
@@ -301,12 +313,29 @@ func (a *App) start() {
 	if a.git != nil {
 		a.git.start()
 	}
+	var ctx context.Context
+	ctx, a.unwatch = context.WithCancel(context.Background())
+	a.watched = make(chan error, 1) // Run may have ended for another reason
+	go func() {
+		defer close(a.watched)
+		if err := a.watch.Run(ctx, a.log); err != nil {
+			a.watched <- err
+		}
+	}()
 }
 
 // stop ends everything; the package comment has the order and the limits.
 func (a *App) stop() {
 	began := time.Now()
 	var parts sync.WaitGroup
+	parts.Go(func() {
+		a.unwatch()
+		select {
+		case <-a.watched:
+		case <-time.After(watchLimit):
+			a.log.Warn("the watch over the name servers did not end in time")
+		}
+	})
 	if a.images != nil {
 		parts.Go(func() {
 			a.images.Stop()

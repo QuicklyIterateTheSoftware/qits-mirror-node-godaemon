@@ -21,6 +21,9 @@ import (
 // TestMain is the daemon itself when a test starts this binary again.
 func TestMain(m *testing.M) {
 	if os.Getenv("MIRROR_UNDER_TEST") != "" {
+		if file := os.Getenv("MIRROR_TEST_RESOLV_CONF"); file != "" {
+			withResolvConf(file)
+		}
 		main()
 	}
 	os.Exit(m.Run())

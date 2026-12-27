@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/names"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/settings"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/standin"
 )
@@ -42,6 +43,7 @@ type world struct {
 	toRegistry    *front
 	log           *standin.Log
 	s             settings.Settings
+	watch         names.Watch
 	manifest      string // digests of an image that the registry has
 	blob          string
 	mu            sync.Mutex
@@ -52,7 +54,7 @@ type world struct {
 
 func newWorld(t *testing.T, parts ...string) *world {
 	t.Helper()
-	w := &world{T: t, platform: standin.NewPlatform(t), log: &standin.Log{}, s: some(t, parts...),
+	w := &world{T: t, platform: standin.NewPlatform(t), log: &standin.Log{}, s: some(t, parts...), watch: noServers,
 		files: map[string][]byte{jar: []byte("a jar"), pom: []byte("a pom")}, asked: map[string]int{}}
 	var err error
 	if w.registry, err = standin.StartRegistry("127.0.0.1:0"); err != nil {
@@ -120,7 +122,7 @@ type mirror struct {
 
 func (w *world) start() *mirror {
 	w.Helper()
-	a, err := New(w.s, w.log.Logger())
+	a, err := New(w.s, w.watch, w.log.Logger())
 	if err != nil {
 		w.Fatal(err)
 	}
@@ -423,7 +425,7 @@ func TestEveryChoiceOfPartsStartsAnswersAndStops(t *testing.T) {
 				s.RegistryURL = ""
 			}
 			log := &standin.Log{}
-			w := &world{T: t, platform: w.platform, registry: w.registry, log: log, s: s, manifest: w.manifest, blob: w.blob,
+			w := &world{T: t, platform: w.platform, registry: w.registry, log: log, s: s, watch: noServers, manifest: w.manifest, blob: w.blob,
 				files: w.files}
 			m := w.start()
 			m.awaitReady()
@@ -483,8 +485,8 @@ while :; do sleep 1; done
 
 // Everything that a stop could wait for hangs: git under a sync and under a
 // client, the githost's listing, the token endpoint, the registry under a
-// download, a fill and the inventory, and a client that reads nothing. Docker
-// kills the container after 10 s.
+// download, a fill and the inventory, a name server under its check, and a client that reads
+// nothing. Docker kills the container after 10 s.
 func TestAStopIsQuickWhateverHangs(t *testing.T) {
 	for name, more := range map[string]string{
 		"git has to be killed": "",
@@ -496,6 +498,9 @@ func TestAStopIsQuickWhateverHangs(t *testing.T) {
 			w.platform.OpenStream()
 			large := "/artifacts/maven/maven/org/example/demo/1.0/demo-1.0-large.jar"
 			w.files[large] = make([]byte, 64<<20)
+			dns := standin.StartNames(t, "127.0.0.1", 0)
+			dns.Silent(true)
+			w.watch = watching(t, dns)
 			first := w.start()
 			first.awaitReady()
 			if status, _ := ask(t, "GET", first.main, "/artifacts/registry"+large); status != 200 {
@@ -549,12 +554,18 @@ func TestAStopIsQuickWhateverHangs(t *testing.T) {
 			w.toRegistry.release("/artifacts/")
 			w.toPlatform.awaitHeld(t, "/idp/token", 1)
 
+			// Each check hangs for its whole limit, and the next one follows at once.
+			asked := dns.Asked()
+			standin.Await(t, "the next check", func() bool { return dns.Asked() > asked })
 			began := time.Now()
 			if err := m.stop(); err != nil {
 				t.Fatal(err)
 			}
 			took := time.Since(began)
 			t.Logf("the stop took %d ms", took.Milliseconds())
+			if w.log.Count("the watch over the name servers did not end in time") > 0 {
+				t.Error("the check held the stop up")
+			}
 			if limit := streamLimit + gitLimit + 2*time.Second; took > limit {
 				t.Errorf("the stop took %s, more than %s", took, limit)
 			}
@@ -626,7 +637,7 @@ func (c *client) rest() int64 {
 func TestAStopSendsTheAnswersOfThoseWhoWaitedBeforeItClosesTheListener(t *testing.T) {
 	w := newWorld(t, "artifacts")
 	w.toRegistry.hold("/artifacts/maven/")
-	a, err := New(w.s, w.log.Logger())
+	a, err := New(w.s, w.watch, w.log.Logger())
 	if err != nil {
 		t.Fatal(err)
 	}

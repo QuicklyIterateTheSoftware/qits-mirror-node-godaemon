@@ -16,11 +16,15 @@ import (
 
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/doors"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/logging"
+	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/names"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/probe"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/settings"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/standin"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/stream"
 )
+
+// noServers is the watch of a mirror whose platform is an address: always content.
+var noServers = names.Watch{Check: names.Check{Platform: "127.0.0.1"}}
 
 // some are settings with the named parts on, ports that the kernel picks and
 // directories of the test's own. The platform takes every connection and never
@@ -55,7 +59,7 @@ func some(t *testing.T, parts ...string) settings.Settings {
 
 func start(t *testing.T, s settings.Settings) (addresses []string, stop func() error) {
 	t.Helper()
-	a, err := New(s, logging.Discard())
+	a, err := New(s, noServers, logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +215,7 @@ func TestWithAnotherPartOnTheImageListenerHasNoDoors(t *testing.T) {
 
 func TestTheDirectoriesOfThePartsThatAreOnAreMade(t *testing.T) {
 	s := some(t, "git", "images")
-	if _, err := New(s, logging.Discard()); err != nil {
+	if _, err := New(s, noServers, logging.Discard()); err != nil {
 		t.Fatal(err)
 	}
 	for dir, want := range map[string]bool{s.DataDir: true, s.ImagesDir: true, s.ArtifactsDir: false} {
@@ -233,7 +237,7 @@ func TestADirectoryThatCannotBeMadeRefusesTheStart(t *testing.T) {
 	} {
 		s := some(t, part)
 		s.DataDir, s.ArtifactsDir, s.ImagesDir = file+"/x", file+"/x", file+"/x"
-		if _, err := New(s, logging.Discard()); err == nil || !strings.HasPrefix(err.Error(), want) {
+		if _, err := New(s, noServers, logging.Discard()); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v", part, err)
 		}
 	}
@@ -247,7 +251,7 @@ func TestAPortThatIsTakenIsAnErrorAndLeavesNothingBound(t *testing.T) {
 	defer func() { _ = taken.Close() }()
 	s := some(t, "git", "artifacts", "images")
 	s.ImagesPort = taken.Addr().(*net.TCPAddr).Port
-	a, err := New(s, logging.Discard())
+	a, err := New(s, noServers, logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +286,7 @@ func TestAStopEndsRunAndFreesThePort(t *testing.T) {
 }
 
 func TestAListenerThatFailsEndsRunWithAnError(t *testing.T) {
-	a, err := New(some(t, "git", "artifacts", "images"), logging.Discard())
+	a, err := New(some(t, "git", "artifacts", "images"), noServers, logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,11 +23,25 @@ is switched, and back: `docs/take-over.md`.
     qits-mirror-node --version  qits-mirror-node <version>
 
 Exit codes: 0 after a stop, 2 for a bad setting or a directory that cannot be made or read, 1 for a port
-that cannot be bound or a listener that failed.
+that cannot be bound, a listener that failed, or name servers that do not answer.
 
-It also exits with 1 when `/etc/resolv.conf` names no server and the platform's host is not found (qits-5201):
-docker copies the machine's file only when it starts the container, so after a machine's start the mirror
-could be quicker than the network and stay without names. The restart policy starts it until there is one.
+Docker copies the machine's `/etc/resolv.conf` only when it starts the container. A mirror that was quicker than
+the machine's network (qits-5201), or whose machine has moved to another one (qits-5449), would stay without
+names. So it asks every server that the file names, three at most, for the root zone. One answer within 5 s is
+enough, also an error such as SERVFAIL. No server is needed when the platform's host is an address or is found
+all the same, for example in the hosts file. The check runs:
+
+- at the start: when it fails, the mirror exits with 1;
+- every 30 s from then on: when every check has failed for 5 minutes, the mirror stops in order and exits with 1.
+  The log has one warning when that begins, and one line when it is over before.
+
+The restart policy then starts it with the machine's new file. Docker doubles its pause between starts, up to a
+minute, as long as each run is shorter than 10 s, and a start that fails is. So a machine without a network
+tries about once a minute.
+
+An outage of the platform changes nothing on purpose: the mirror keeps running, `/live` stays 200, and it serves
+what it holds. Not covered is therefore a server that answers but does not know the platform, such as a guest
+network's: it looks the same as an outage.
 
 A stop takes 6 s at most, whatever git, the platform or a client does; docker kills after 10 s. The package
 comment of `internal/app` has the order. Go's memory limit is set to 160 MiB, unless
@@ -57,6 +71,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `cmd/qits-mirror-node` | arguments and exit codes | `Main` |
 | `internal/app` | the wiring: directories, listeners, which part answers what, the order of start and stop | `Main.run`, `GitHttpServer.onRequest` |
 | `internal/settings` | the environment | `MirrorNodeSettings` |
+| `internal/names` | whether a name server answers, at the start and while the mirror runs | – |
 | `internal/probe` | the health check | `Probe` |
 | `internal/doors` | `/live` and `/ready…` | `GitHttpServer.doors` |
 | `internal/token` | the platform token | `Bearer` |
@@ -322,6 +337,8 @@ not name, or ends a wait that Java did not.
 - The first token and the housekeeping of the artifacts volume begin after the listeners are up, not
   before.
 - A listener that fails after it was bound ends the process with 1, so that docker starts it again.
+- So does a name server that does not answer: at the start, or for 5 minutes while the mirror runs ("Running" has
+  the details). Java stayed up and healthy without names until somebody started it again.
 - The certificate authorities are the image's, read at run time. The Java binary carried its own.
 - An inventory interval over 292 years counts as 292 years.
 

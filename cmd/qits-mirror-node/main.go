@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -20,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/app"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/buildinfo"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/logging"
+	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/names"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/probe"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/settings"
 )
@@ -28,7 +30,7 @@ import (
 const (
 	ok            = 0
 	cannotListen  = 1 // docker's restart policy tries again
-	noNames       = 1 // as cannotListen
+	noNames       = 1 // as cannotListen; a new start brings a new resolv.conf
 	misconfigured = 2 // a setting or a directory
 )
 
@@ -37,6 +39,10 @@ const (
 // (qits-5049): the usual peak is just above it at no cost in CPU time. With 350 MB
 // really in use the collector takes about half a core, and everything is served.
 const memoryLimit = 160 << 20
+
+// nameWatch is how the name servers are checked, at the start and while the mirror
+// runs. A variable for the tests; run adds the platform's host.
+var nameWatch = names.Watch{Check: names.Check{File: "/etc/resolv.conf"}}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -59,14 +65,18 @@ func run(ctx context.Context, args []string, env settings.Env, out io.Writer) in
 		log.Error(fmt.Sprintf("%s cannot start: %v. Exiting.", buildinfo.Name, err))
 		return misconfigured
 	}
-	if err := checkNames(ctx, resolvConf, s.TokenURL); err != nil {
+	watch := nameWatch
+	if at, err := url.Parse(s.TokenURL); err == nil { // the settings have checked it
+		watch.Check.Platform = at.Hostname()
+	}
+	if err := watch.Check.Run(ctx); err != nil {
 		log.Error(fmt.Sprintf("%s cannot start: %v. Exiting.", buildinfo.Name, err))
 		return noNames
 	}
 	if env("GOMEMLIMIT") == "" { // else the runtime has taken that one
 		debug.SetMemoryLimit(memoryLimit)
 	}
-	mirror, err := app.New(s, log)
+	mirror, err := app.New(s, watch, log)
 	if err != nil {
 		log.Error(fmt.Sprintf("%s cannot start: %v. Exiting.", buildinfo.Name, err))
 		return misconfigured
@@ -77,7 +87,7 @@ func run(ctx context.Context, args []string, env settings.Env, out io.Writer) in
 	}
 	if err := mirror.Run(ctx); err != nil {
 		log.Error(fmt.Sprintf("%s: %v. Exiting.", buildinfo.Name, err))
-		return cannotListen
+		return cannotListen // or noNames, which is the same
 	}
 	log.Info(buildinfo.Name + " stopped")
 	return ok
