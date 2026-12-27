@@ -91,7 +91,7 @@ func New(c Config) (*Proxy, error) {
 		links: regexp.MustCompile(`<(?:` + regexp.QuoteMeta(c.Registry) + `)?(/[^/>][^>]*>)`),
 		limits: limits{
 			upstream:    30 * time.Second,
-			rewrite:     32 << 20,
+			rewrite:     64 << 20, // what qits-artifacts takes from npmjs; vite's packument had 39 MB in 2026-12
 			rewriteWait: 30 * time.Second,
 			firstRetry:  time.Second,
 			maxRetry:    30 * time.Second,
