@@ -188,9 +188,9 @@ Everything not listed here is meant to be the same. A difference that is not her
 
 **Artifacts**
 
-- A package list (an npm packument) of up to 64 MB has its tarball urls changed to the mirror, Java's limit was
-  32 MB. vite's has 39 MB: pnpm wrote the platform's address from it into a lockfile, and an install through
-  the mirror then got a 401.
+- A package list (an npm packument) over 32 MB has its tarball urls changed to the mirror as it passes; Java
+  sent it on unchanged. vite's has 39 MB: pnpm wrote the platform's address from it into a lockfile, and an
+  install through the mirror then got a 401.
 - A path with raw bytes beyond ASCII, which no client sends unescaped, is never cached. The name Java
   gives such a file depends on the locale its binary was built with. Such bytes, in a path or a header,
   are forwarded as they came; Java escaped them wrongly or sent question marks.

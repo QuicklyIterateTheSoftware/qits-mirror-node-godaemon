@@ -333,10 +333,10 @@ func TestWhatOfAPackumentIsRewritten(t *testing.T) {
 	for _, length := range []bool{true, false} {
 		respond("Application/Vnd.x+JSON; charset=utf-8", "identity", 200, pad(1000), length)
 		m.get(lodash).is(t, 200, packument(local)+strings.Repeat(" ", 1000-len(body)))
-		// One byte more, and it goes out as it came.
+		// One byte more, and it is rewritten as it passes.
 		for _, size := range []int{1001, 200_000} {
 			respond("application/json", "", 200, pad(size), length)
-			m.get(lodash).is(t, 200, pad(size))
+			m.get(lodash).is(t, 200, packument(local)+strings.Repeat(" ", size-len(body)))
 		}
 		respond("application/json", "", 404, body, length)
 		m.get(lodash).is(t, 404, body)
@@ -348,9 +348,6 @@ func TestWhatOfAPackumentIsRewritten(t *testing.T) {
 		if got.header.Get("Content-Encoding") != "gzip" {
 			t.Error(got.header)
 		}
-	}
-	if !strings.Contains(m.log.String(), "artifacts: "+lodash+" is over 1000 bytes; forwarded without rewriting") {
-		t.Error(m.log)
 	}
 	// The length of a rewritten answer is not known to a HEAD.
 	respond("application/json", "", 200, body, true)

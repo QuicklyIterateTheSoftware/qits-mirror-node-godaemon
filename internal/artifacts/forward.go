@@ -168,10 +168,9 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, path, target str
 			header.Set("Content-Length", strconv.Itoa(len(text)))
 			body = bytes.NewReader(text)
 		case errors.Is(err, errTooLarge):
-			p.Log.Warn(fmt.Sprintf("artifacts: %s is over %d bytes; forwarded without rewriting its tarball urls",
-				path, p.limits.rewrite))
+			// Too large to be held: its urls are changed as it passes (qits-5494).
 			header.Del("Content-Length")
-			body = io.MultiReader(bytes.NewReader(text), body)
+			body = &tarballReader{in: io.MultiReader(bytes.NewReader(text), body), origin: p.Registry, local: local}
 		case !errors.Is(err, errNoSlot):
 			p.broken(w, r, path, err)
 			return
@@ -196,7 +195,7 @@ func (p *Proxy) broken(w http.ResponseWriter, r *http.Request, path string, err 
 }
 
 var (
-	errTooLarge = errors.New("the body is too large to be rewritten")
+	errTooLarge = errors.New("the body is too large to be held")
 	errNoSlot   = errors.New("too many bodies are being rewritten")
 )
 
