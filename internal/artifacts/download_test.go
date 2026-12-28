@@ -129,13 +129,31 @@ func TestADownloadWithoutALengthIsStoredWhenItSaysWhereItEnds(t *testing.T) {
 	for range 2 {
 		m.get(tarball).is(t, 200, "whole")
 	}
+}
+
+// The store takes an empty file for one that a power cut emptied, so one that is
+// rightly empty is asked for each time.
+func TestAnEmptyFileOfTheUpstreamIsForwarded(t *testing.T) {
+	m := newMirror(t)
 	const empty = demo + "/1.2.3/demo-1.2.3.txt"
 	m.answer(empty, 200, "a/b", "")
-	for range 2 {
-		m.get(empty).is(t, 200, "")
+	m.sends(jar, "HTTP/1.1 200 OK\r\nContent-Type: a/b\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+	for _, path := range []string{empty, jar} {
+		for n := range 2 {
+			asked := m.hits(path)
+			got := m.get(path)
+			got.is(t, 200, "")
+			if got.header.Get("Content-Type") != "a/b" {
+				t.Error(got.header)
+			}
+			if m.hits(path) == asked {
+				t.Errorf("request %d for %s was answered from the cache", n+1, path)
+			}
+		}
+		m.nothingLeft(path)
 	}
-	if m.hits(empty) != 1 {
-		t.Error(m.hits(empty))
+	if log := m.log.String(); strings.Contains(log, "WARN") {
+		t.Error(log)
 	}
 }
 

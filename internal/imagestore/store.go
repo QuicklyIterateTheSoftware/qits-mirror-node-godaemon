@@ -54,6 +54,9 @@ import (
 
 const typeSuffix = ".type"
 
+// noBytes is the digest of nothing: the one blob that is rightly empty.
+const noBytes = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
 // Store is the cache of one directory. It is safe for many goroutines.
 type Store struct {
 	dir, blobs, tmp string
@@ -233,7 +236,9 @@ func (s *Store) Pin(hex string) (unpin func()) {
 
 // Held looks hex up. The disk is not asked about a digest the store does not
 // know. One whose file is gone, by an operator's hand, is forgotten, so that the
-// next request fills it again; so does one that cannot be read.
+// next request fills it again. So is one that has no bytes, which is what a power
+// cut can leave, unless it is the blob of no bytes. One that cannot be read is not
+// held either, but stays in the index.
 func (s *Store) Held(hex string) (Held, bool) {
 	s.mu.Lock()
 	e := s.index[hex]
@@ -246,6 +251,10 @@ func (s *Store) Held(hex string) (Held, bool) {
 		if errors.Is(err, os.ErrNotExist) {
 			s.forget(hex, e)
 		}
+		return Held{}, false
+	}
+	if info.Size() == 0 && hex != noBytes {
+		s.forget(hex, e)
 		return Held{}, false
 	}
 	mediaType, err := os.ReadFile(s.mediaType(hex))

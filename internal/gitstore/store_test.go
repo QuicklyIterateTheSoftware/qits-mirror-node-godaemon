@@ -374,7 +374,7 @@ func TestAStopEndsACloneAndTheNextStartSweeps(t *testing.T) {
 			t.Fatal("half a clone is held")
 		}
 		s.use("git", time.Minute)
-		s.store.Sweep()
+		s.store.Sweep(t.Context())
 		s.wantTree("<p>")
 		s.sync(s.alpha)
 		s.same("alpha")
@@ -497,7 +497,7 @@ func TestADiskThatTakesNothingCostsNoMirror(t *testing.T) {
 
 func TestOnlyWhatThisStoreMakesIsListedAndSwept(t *testing.T) {
 	s := newSuite(t)
-	if s.store.Sweep(); len(s.store.OnDisk()) != 0 || s.log.String() != "" {
+	if s.store.Sweep(t.Context()); len(s.store.OnDisk()) != 0 || s.log.String() != "" {
 		t.Error("without a data directory: ", s.log)
 	}
 	for _, file := range []string{
@@ -527,7 +527,7 @@ func TestOnlyWhatThisStoreMakesIsListedAndSwept(t *testing.T) {
 		t.Errorf("listed %q", found)
 	}
 	before := s.tree(9)
-	s.store.Sweep()
+	s.store.Sweep(t.Context())
 	left := s.tree(9)
 	gone := slices.DeleteFunc(before, func(path string) bool { return slices.Contains(left, path) })
 	if want := []string{"p/.a.git.clone", "p/.a.git.clone/x", "p/.a.git.clone/x/y", "p/.b.git.clone", "p/.b.git.clone/HEAD"}; !slices.Equal(gone, want) {
@@ -535,6 +535,117 @@ func TestOnlyWhatThisStoreMakesIsListedAndSwept(t *testing.T) {
 	}
 	if _, err := os.Stat(outside + "/.m.git.clone/HEAD"); err != nil {
 		t.Error("swept through a link")
+	}
+}
+
+func TestTheSweepTakesOnlyAMirrorWithAFileThatWasEmptied(t *testing.T) {
+	const object = "objects/ab/0123456789abcdef0123456789abcdef012345"
+	outside := t.TempDir()
+	write(t, outside+"/heads/main", "")
+	write(t, outside+"/ab/"+filepath.Base(object), "")
+	link := func(name string) func(string) error {
+		return func(mirror string) error {
+			return errors.Join(os.RemoveAll(filepath.Join(mirror, name)), os.Symlink(outside, filepath.Join(mirror, name)))
+		}
+	}
+	plant := func(names ...string) func(string) error {
+		return func(mirror string) error {
+			for _, name := range names {
+				write(t, filepath.Join(mirror, name), "")
+			}
+			return nil
+		}
+	}
+	for name, c := range map[string]struct {
+		plant func(mirror string) error
+		gone  string // the file that the log names
+	}{
+		"an object":      {plant(object), object},
+		"a deep ref":     {plant("refs/merge-requests/1/a.b"), "refs/merge-requests/1/a.b"},
+		"packed refs":    {plant("packed-refs"), "packed-refs"},
+		"the head":       {plant("HEAD"), "HEAD"},
+		"nothing":        {plant(), ""},
+		"left by a kill": {plant("HEAD.lock", "packed-refs.lock", "packed-refs.new", "refs/heads/x.lock", "objects/ab/tmp_obj_x1", "objects/tmp_obj_x1", "objects/pack/tmp_pack_x1"), ""},
+		"no part of git's": {plant("FETCH_HEAD", "refs/heads/.nfs01", "refs/.x/main", "x/HEAD", "x/refs/heads/main", "logs/refs/heads/main",
+			"objects/ab/x", "objects/xy/"+filepath.Base(object), "objects/info/packs", "objects/tmp_objdir-incoming-x/ab/"+filepath.Base(object)), ""},
+		"empty folders":      {func(m string) error { return os.MkdirAll(m+"/refs/heads/feature/x", 0o755) }, ""},
+		"no refs":            {func(m string) error { return os.RemoveAll(m + "/refs") }, ""},
+		"a link of a ref":    {func(m string) error { return os.Symlink(outside+"/heads/main", m+"/refs/heads/link") }, ""},
+		"a link of the refs": {link("refs"), ""},
+		"a link of objects":  {link("objects"), ""},
+		"a link of an object": {func(m string) error {
+			return errors.Join(os.MkdirAll(m+"/objects/ab", 0o755), os.Symlink(outside+"/heads/main", m+"/"+object))
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSuite(t)
+			s.p.Seed("alpha")
+			s.p.Seed("beta")
+			s.sync(s.alpha)
+			s.sync(s.repo("beta"))
+			if err := c.plant(s.store.Path(s.alpha)); err != nil {
+				t.Fatal(err)
+			}
+			before := s.tree(9)
+			s.store.Sweep(t.Context())
+			if c.gone == "" {
+				if left := s.tree(9); !slices.Equal(left, before) || strings.Contains(s.log.String(), "WARN") {
+					t.Error(left, s.log)
+				}
+			} else {
+				s.wantTree("<p>", "<p>/beta.git")
+				if s.log.Count("the mirror of "+s.alpha.Label()+" is damaged, removing it to clone it again: "+c.gone+" is empty") != 1 {
+					t.Error(s.log)
+				}
+				s.sync(s.alpha)
+				s.same("alpha")
+			}
+			s.same("beta")
+		})
+	}
+	if _, err := os.Stat(outside + "/heads/main"); err != nil {
+		t.Error("the sweep followed a link out of the store")
+	}
+}
+
+func TestTheSweepKeepsWhatItCannotReadAndEndsWithItsContext(t *testing.T) {
+	s := newSuite(t)
+	s.p.Seed("alpha")
+	s.sync(s.alpha)
+	heads := s.store.Path(s.alpha) + "/refs/heads"
+	write(t, heads+"/main", "")
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if s.store.Sweep(stopped); !s.store.Held(s.alpha) || strings.Contains(s.log.String(), "WARN") {
+		t.Error("a sweep that was stopped went on: ", s.log)
+	}
+	// A directory that cannot be read, which is no obstacle to root.
+	if os.Getuid() == 0 {
+		return
+	}
+	if err := os.Chmod(heads, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.store.Sweep(t.Context())
+	if err := os.Chmod(heads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !s.store.Held(s.alpha) || s.log.Count("could not look at every file of the mirror of "+s.alpha.Label()) != 1 || s.log.Count("WARN") != 1 {
+		t.Error(s.log)
+	}
+}
+
+// git itself leaves no file empty that the sweep looks at.
+func TestAMirrorWhoseLastRefIsGoneIsNotDamaged(t *testing.T) {
+	s := newSuite(t)
+	s.p.Seed("alpha")
+	s.sync(s.alpha)
+	standin.Git(t, s.store.Path(s.alpha), "pack-refs", "--all")
+	standin.Git(t, s.p.Bare("alpha"), "update-ref", "-d", "refs/heads/main")
+	s.sync(s.alpha)
+	s.store.Sweep(t.Context())
+	if refs(t, s.store.Path(s.alpha)) != "" || strings.Contains(s.log.String(), "WARN") {
+		t.Error(s.log)
 	}
 }
 
@@ -735,7 +846,7 @@ func TestAKillDuringTheUpkeepLeavesALockThatTheNextStartDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.use("git", time.Minute) // the next start
-	s.store.Sweep()
+	s.store.Sweep(t.Context())
 	if _, err := os.Stat(lock); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("the lock is still there")
 	}

@@ -171,6 +171,9 @@ func (p *Proxy) download(path string) outcome {
 		p.Log.Warn(fmt.Sprintf("artifacts: registry%s cannot be stored (%v); forwarding", path, disk.err))
 		return outcome{}
 	}
+	if errors.Is(err, errEmpty) {
+		return outcome{}
+	}
 	if err != nil {
 		err = p.reason(err)
 		p.Log.Warn(fmt.Sprintf("artifacts: registry%s: the download failed (%v)", path, err))
@@ -197,6 +200,10 @@ func unstorable(resp *http.Response) string {
 	}
 	return ""
 }
+
+// errEmpty is a whole answer without a byte. It is not stored, because the store
+// takes an empty file for one that a power cut emptied.
+var errEmpty = errors.New("the upstream's file is empty")
 
 type diskError struct{ err error }
 
@@ -225,6 +232,9 @@ func (p *Proxy) store(path string, resp *http.Response) (int64, error) {
 	}
 	if got := hex.EncodeToString(sum.Sum(nil)); digest != "" && got != digest {
 		return written, fmt.Errorf("the upstream sent bytes whose sha256 is %s", got)
+	}
+	if written == 0 {
+		return 0, errEmpty
 	}
 	if err := file.Commit(resp.Header.Get("Content-Type")); err != nil {
 		return written, &diskError{err}

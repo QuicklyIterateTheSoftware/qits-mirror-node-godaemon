@@ -10,11 +10,10 @@ serves what the node's builds read most. It has three independent parts:
 - **images**: a read-through cache for the container images the node's builder pulls.
 
 It is the port of `qits-mirror-node-daemon` (Java) under work item qits-5049: the same settings, exit
-codes, paths and texts, and the same files on the same volumes, so that either can take over from the
-other. The image is `qits/qits-mirror-node-go`; the Java one's name stays its own.
+codes, paths and texts, and the same files on the same volumes. The image is `qits/qits-mirror-node-go`.
 
-**Status: complete, compared with the Java daemon and tried on its volumes, not yet on a node.** How a node
-is switched, and back: `docs/take-over.md`.
+**Status: it runs on the build nodes; the Java daemon is archived.** What to look at after a new version, and how to
+give one node an older one: `docs/take-over.md`.
 
 ## Running
 
@@ -209,8 +208,12 @@ Everything not listed here is meant to be the same. A difference that is not her
 - A connection that ends before the first byte of an answer is replaced once, as in Java; when it was a
   kept one, `net/http` may already have done so, which makes three tries.
 
+- An empty file of the upstream is forwarded each time and not stored. Java stored it.
+
 **Artifacts volume**
 
+- A cached file without a byte counts as not held, and the next request fetches it again: a power cut can leave
+  it. Java served it for ever.
 - Unfinished downloads and readiness probes that a killed process left behind are deleted after a
   start, by the exact form of their names. Java kept them for ever.
 - A commit that fails leaves no temporary type file behind. Java left one.
@@ -274,6 +277,12 @@ not name, or ends a wait that Java did not.
 
 **Git mirrors**
 
+- A fetch that failed is repeated after 30 s, doubling to 5 min, until one succeeds. In Java the mirror stayed
+  behind until the next push or reconnect. `/ready/git` stays 200 meanwhile: the runner lets no release step start
+  on a 503, and one repository that is a little behind is no reason for that.
+- At each start, a mirror in which `HEAD`, `packed-refs`, a ref or a loose object has no bytes is deleted and cloned
+  again. A power cut can leave such files, because git does not sync small fetches. In Java every fetch and clone of
+  that mirror then failed for ever.
 - A mirror that git no longer takes for a repository, or a `<name>.git` without a `HEAD`, is cloned again
   and replaced. Java fetched into the first in vain for ever, and could never put a clone in the place of
   the second.
@@ -352,6 +361,8 @@ not name, or ends a wait that Java did not.
 
 **Images**
 
+- A held blob or manifest without a byte is forgotten and filled again, but for the blob whose digest is that of
+  no bytes. Java served it for ever.
 - An upstream that sends nothing for 60 s ends a fill. Java waited for ever, and with it every request
   for that digest.
 - A fill always frees its digest. In Java an error that was not an `IOException`, or a full disk while

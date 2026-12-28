@@ -9,8 +9,10 @@
 //   - A push: its repository is synced. One that the listing does not name has it
 //     read again.
 //   - A repository that was archived, renamed or deleted: the listing is read.
-//   - A clone that failed: again after 30 s, doubling to 5 min. A fetch that
-//     failed is not repeated; its mirror goes on serving what it has.
+//   - A clone or a fetch that failed: again after 30 s, doubling to 5 min, until
+//     one succeeds. After a failed fetch the mirror goes on serving what it has,
+//     and the part stays ready: one repository that is a little behind is no reason
+//     to keep every build from the node.
 //
 // Each reading of the listing clones what is not held, syncs what is new to the
 // listing, and removes the mirrors that platform.Catalog.Removable lets go.

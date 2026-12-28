@@ -66,8 +66,8 @@ RUN binary=/out/qits-mirror-node; \
 # mirror serves answers 500, so the RUN asserts it is there. The CA bundle is asserted too: the Go
 # binary reads the system's roots at run time, where the Java native image carried its own.
 #
-# 3.22 AND NOT NEWER until no node can go back to the Java image: a newer git could write a
-# repository the older one cannot read. A bare Docker Hub name on purpose, as in the Java
+# 3.22 AND NOT NEWER without a ticket of its own: a node can go back to an older version of this
+# image, and a newer git could write a repository the older one cannot read. A bare Docker Hub name on purpose, as in the Java
 # Dockerfile: the platform's builder rewrites docker.io to its mirror.
 #
 # NON-ROOT, uid 10001, which owns the three directories: docker seeds a fresh named volume from what

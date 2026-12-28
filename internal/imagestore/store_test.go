@@ -540,6 +540,30 @@ func TestWhatWasRemovedByHandIsForgottenAndFilledAgain(t *testing.T) {
 	consistent(t, s)
 }
 
+func TestABlobWithoutBytesIsHeldOnlyWhenItsDigestIsThatOfNone(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, plenty)
+	b := content(100)
+	emptied, none := fill(t, s, b, manifest), fill(t, s, nil, "")
+	if err := os.Truncate(s.blob(emptied), 0); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, dir, plenty) // the start after a power cut
+	if _, ok := s.Held(emptied); ok {
+		t.Error("the emptied blob is held")
+	}
+	if h, ok := s.Held(none); !ok || h.Size != 0 || s.TotalBytes() != 0 {
+		t.Error(h, ok, s.TotalBytes())
+	}
+	if hex := fill(t, s, b, manifest); hex != emptied {
+		t.Fatal(hex)
+	}
+	if h, ok := s.Held(emptied); !ok || h.Size != 100 || h.MediaType != manifest {
+		t.Error(h, ok)
+	}
+	consistent(t, s)
+}
+
 func TestABlobThatIsFilledAsAManifestGetsItsType(t *testing.T) {
 	s := open(t, t.TempDir(), plenty)
 	b := []byte("{}")

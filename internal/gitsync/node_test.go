@@ -429,41 +429,88 @@ func TestManyReconnectsMakeOneMoreRefresh(t *testing.T) {
 	}
 }
 
-func TestAFailedFetchIsNotRepeatedAndAFailedCloneIsWithOneTimer(t *testing.T) {
+func TestAFailedFetchIsRepeated(t *testing.T) {
 	w := newWorld(t, "git", "")
-	a, b := w.repo("r-a", "alpha"), w.repo("r-b", "beta")
+	a := w.repo("r-a", "alpha")
 	w.p.Seed("alpha")
-	w.reads(whole([]platform.Repo{a}, w.p.ProjectID), false)
-	w.p.Intercept(func(rw http.ResponseWriter, _ *http.Request) bool { rw.WriteHeader(503); return true })
+	w.listing(whole([]platform.Repo{a}, w.p.ProjectID))
+	w.node.Start()
+	w.node.Connected()
+	w.idle()
+	w.same(a)
+	// The githost fails twice, and the event comes once.
+	fails, asked := make(chan struct{}, 2), make(chan struct{})
+	w.p.Intercept(func(rw http.ResponseWriter, _ *http.Request) bool {
+		select {
+		case fails <- struct{}{}:
+			rw.WriteHeader(503)
+			return true
+		default:
+			<-asked // the third time it waits until the test has looked
+			return false
+		}
+	})
+	commit := standin.Commit(t, w.p.Bare("alpha"), "refs/heads/main", "pushed")
 	w.node.Frame(push("r-a"))
+	standin.Await(t, "two failures", func() bool { return w.log.Count("fetching "+a.Label()+" again in ") == 2 })
+	if why := w.node.NotReadyBecause(); why != "" {
+		t.Error("the part is not ready while a fetch is repeated: ", why)
+	}
+	if _, ok := w.node.Servable(w.p.ProjectID, "alpha"); !ok {
+		t.Error("the mirror is not served while its fetch is repeated")
+	}
+	close(asked)
+	standin.Await(t, "the pushed commit", func() bool {
+		return standin.Git(t, w.store.Path(a), "rev-parse", "refs/heads/main") == commit
+	})
 	w.idle()
-	time.Sleep(300 * time.Millisecond)
-	if w.log.Count("fetch of ") != 1 || w.log.Count("again in") != 0 {
-		t.Error(w.log)
+	w.same(a)
+	if why := w.node.NotReadyBecause(); why != "" || len(w.node.retries) != 0 || w.log.Count("fetch of ") != 2 {
+		t.Error(why, w.node.retries, w.log)
 	}
-	// Three events, each of which finds the clone impossible, leave one timer.
-	w.reads(whole([]platform.Repo{a, b}, w.p.ProjectID), false)
-	for range 3 {
-		w.node.Frame(push("r-b"))
-		w.idle()
-	}
-	w.node.mu.Lock()
-	r := w.node.retries["r-b"]
-	if len(w.node.retries) != 1 || r.delay != 200*time.Millisecond {
-		t.Error(len(w.node.retries), r.delay)
-	}
-	w.node.mu.Unlock()
-	failures := func() int { return w.log.Count("clone of " + b.Label() + " failed after ") }
-	before := failures()
-	standin.Await(t, "two retries", func() bool { return failures() >= before+2 })
-	// The repository is there at last, and the timer is forgotten.
-	w.p.Seed("beta")
-	w.p.Intercept(nil)
-	standin.Await(t, "the clone", func() bool { return w.store.Held(b) })
-	w.idle()
-	w.same(b)
-	if len(w.node.retries) != 0 || w.node.NotReadyBecause() != "the event stream is not connected" {
-		t.Error(w.node.retries, w.node.NotReadyBecause())
+}
+
+func TestAFailedSyncIsRepeatedWithOneTimer(t *testing.T) {
+	for what, held := range map[string]bool{"clone": false, "fetch": true} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t, "git", "")
+			b := w.repo("r-b", "beta")
+			if held {
+				w.p.Seed("beta")
+				w.reads(whole([]platform.Repo{b}, w.p.ProjectID), false)
+			}
+			w.p.Intercept(func(rw http.ResponseWriter, _ *http.Request) bool { rw.WriteHeader(503); return true })
+			w.reads(whole([]platform.Repo{b}, w.p.ProjectID), false)
+			// Three events, each of which finds the sync impossible, leave one timer.
+			for range 3 {
+				w.node.Frame(push("r-b"))
+				w.idle()
+			}
+			w.node.mu.Lock()
+			r := w.node.retries["r-b"]
+			if len(w.node.retries) != 1 || r.delay != 200*time.Millisecond {
+				t.Error(len(w.node.retries), r)
+			}
+			w.node.mu.Unlock()
+			failures := func() int { return w.log.Count(what + " of " + b.Label() + " failed after ") }
+			before := failures()
+			standin.Await(t, "two retries", func() bool { return failures() >= before+2 })
+			// The githost is there again, and the timer is forgotten.
+			if !held {
+				w.p.Seed("beta")
+			}
+			commit := standin.Commit(t, w.p.Bare("beta"), "refs/heads/main", "pushed")
+			w.p.Intercept(nil)
+			standin.Await(t, "the "+what, func() bool {
+				got, err := standin.TryGit(t, "", "-C", w.store.Path(b), "rev-parse", "refs/heads/main")
+				return err == nil && strings.TrimSpace(got) == commit
+			})
+			w.idle()
+			w.same(b)
+			if len(w.node.retries) != 0 || w.node.NotReadyBecause() != "the event stream is not connected" {
+				t.Error(w.node.retries, w.node.NotReadyBecause())
+			}
+		})
 	}
 }
 
@@ -489,6 +536,20 @@ func TestARetryEndsWithTheRepository(t *testing.T) {
 	var seconds int64
 	if _, err := fmt.Sscanf(after, "%d s", &seconds); err != nil || seconds < 3600 || seconds > 3600+int64(time.Since(made).Seconds()) {
 		t.Error(seconds, err, w.log)
+	}
+
+	// The same for one whose mirror is held and whose fetch fails.
+	w.p.Intercept(func(rw http.ResponseWriter, _ *http.Request) bool { rw.WriteHeader(503); return true })
+	w.node.Frame(push("r-a"))
+	standin.Await(t, "a retry of the fetch", func() bool { return w.log.Count("fetching "+a.Label()+" again in ") >= 2 })
+	w.reads(whole([]platform.Repo{w.repo("r-other", "other")}, w.p.ProjectID), false)
+	standin.Await(t, "the last retry of the fetch", func() bool {
+		w.node.mu.Lock()
+		defer w.node.mu.Unlock()
+		return w.node.retries["r-a"] == nil
+	})
+	if w.store.Held(a) {
+		t.Error("the mirror is still there")
 	}
 }
 
@@ -719,7 +780,7 @@ func TestAJobOfAnOlderListingDoesNothing(t *testing.T) {
 	w.makeHeld(alpha)
 	w.node.c.FirstRetry = time.Hour
 	w.reads(whole([]platform.Repo{alpha}, "p1"), false)
-	w.node.retryLater(alpha)
+	w.node.retryLater(alpha, false)
 	w.node.queue.Request(platform.Repo{ID: "r-alpha", ProjectID: "p1", Name: "before-its-rename"})
 	w.node.queue.Request(platform.Repo{ID: "r-former", ProjectID: "p1", Name: "alpha"})
 	w.idle()
@@ -785,7 +846,7 @@ func TestAStopInEveryPhaseEndsAll(t *testing.T) {
 		w.node.Start()
 		w.node.Connected()
 		w.node.Frame(push("r-a"))
-		w.node.retryLater(alpha)
+		w.node.retryLater(alpha, false)
 		if !w.node.Stop(time.Second) || w.read() != readings || len(w.node.queue.jobs) != 0 {
 			t.Error("it goes on after the stop")
 		}

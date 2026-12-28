@@ -24,9 +24,10 @@ type Hit struct {
 	release func()
 }
 
-// Open answers the cached file: ErrNotHeld when there is none, any other error
-// when there is one that cannot be opened. A read of a mirror/ file is noted in
-// its mtime, at most every ten minutes.
+// Open answers the cached file: ErrNotHeld when there is none or it has no bytes,
+// which is what a power cut can leave; any other error when there is one that
+// cannot be opened. A read of a mirror/ file is noted in its mtime, at most every
+// ten minutes.
 func (s *Store) Open(part Part, p string) (*Hit, error) {
 	name, typeFile, err := s.locate(part, p)
 	if err != nil {
@@ -68,6 +69,10 @@ func open(name, typeFile string) (*Hit, error) {
 	if err != nil {
 		_ = file.Close()
 		return nil, err
+	}
+	if info.Size() == 0 {
+		_ = file.Close()
+		return nil, ErrNotHeld
 	}
 	return &Hit{Size: info.Size(), ContentType: contentType, file: file, left: info.Size()}, nil
 }

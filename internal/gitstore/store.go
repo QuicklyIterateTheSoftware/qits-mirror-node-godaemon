@@ -3,12 +3,12 @@
 //
 // # On disk
 //
-// The Java daemon reads and writes the same volume, and release containers mount
-// a mirror's objects read-only.
+// The Java daemon wrote the same volume, an older version of this one may read it
+// again, and release containers mount a mirror's objects read-only.
 //
 //	<projectId>/<name>.git         a mirror, "held" once its HEAD is a file
 //	<projectId>/.<name>.git.clone  an unfinished clone, or what a removal has
-//	                               still to delete; both daemons delete it at start
+//	                               still to delete; deleted at start
 //
 // A mirror is made by "git clone --mirror" into the hidden name, repacked with a
 // bitmap, and renamed into place; from then on "git fetch --prune" with
@@ -38,9 +38,18 @@
 //     client must then not be told that the answer was complete.
 //
 // Ask Held (or gitsync.Node.Servable) for every request anew.
+//
+// # After a power cut
+//
+// git does not sync the few loose objects and refs of a small fetch, so their
+// files can be there without a byte. Every fetch and clone of that mirror then
+// fails. Sweep, once per start, deletes a mirror that has such a file, and it is
+// cloned like any other that is not held. It goes by the empty file and never by
+// what git says: that differs by version and can look like a fault of the network.
 package gitstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -339,10 +348,23 @@ func (s *Store) OnDisk() []platform.Repo {
 }
 
 // Sweep deletes the clones and the removals that a killed process left
-// unfinished, and the lock of its upkeep. Call it before the first Sync.
-func (s *Store) Sweep() {
+// unfinished, the lock of its upkeep, and each mirror that a power cut damaged:
+// see emptied. Call it before the first Sync. The look into the mirrors ends with
+// ctx.
+func (s *Store) Sweep(ctx context.Context) {
 	for _, repo := range s.OnDisk() {
 		s.unlockUpkeep(repo)
+		name, err := emptied(ctx, s.Path(repo))
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil {
+			s.warn("could not look at every file of the mirror of %s: %s", repo.Label(), err)
+		}
+		if name != "" {
+			s.warn("the mirror of %s is damaged, removing it to clone it again: %s is empty", repo.Label(), name)
+			s.drop(repo)
+		}
 	}
 	s.walk(func(project, dir string) {
 		name, ok := strings.CutSuffix(strings.TrimPrefix(dir, "."), partialSuffix)
@@ -358,6 +380,54 @@ func (s *Store) Sweep() {
 			s.warn("could not sweep unfinished clones under %s: %s", s.c.DataDir, err)
 		}
 	})
+}
+
+var (
+	// lookedInto are the directories of a mirror that emptied reads.
+	lookedInto = regexp.MustCompile(`^(objects(/[0-9a-f]{2})?|refs(/.+)?)$`)
+	// neverEmpty are the files that git never leaves empty by itself. What it was
+	// writing when it was killed has another name, "tmp_obj_…" or "….lock".
+	neverEmpty = regexp.MustCompile(`^(HEAD|packed-refs|objects/[0-9a-f]{2}/[0-9a-f]{38}|refs/.+)$`)
+)
+
+// emptied is the first file of the mirror that has no bytes and must have some, ""
+// when there is none. It follows no links. err is the first thing that could not be
+// looked at; it says nothing against the mirror.
+func emptied(ctx context.Context, mirror string) (name string, err error) {
+	_ = filepath.WalkDir(mirror, func(path string, entry fs.DirEntry, failed error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
+		if failed != nil {
+			err = cmp.Or(err, failed)
+			return nil
+		}
+		short := strings.TrimPrefix(path, mirror+"/")
+		switch {
+		case path == mirror:
+			return nil
+		case entry.IsDir():
+			if !lookedInto.MatchString(short) {
+				return fs.SkipDir
+			}
+			return nil
+		// No part of a ref's name begins with a dot or ends in ".lock".
+		case !entry.Type().IsRegular(), !neverEmpty.MatchString(short),
+			strings.Contains(short, "/."), strings.HasSuffix(short, ".lock"):
+			return nil
+		}
+		info, failed := entry.Info()
+		if failed != nil {
+			err = cmp.Or(err, failed)
+			return nil
+		}
+		if info.Size() == 0 {
+			name = short
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return name, err
 }
 
 // walk visits every directory in every project's directory. It follows no links.
@@ -385,21 +455,14 @@ func (s *Store) walk(visit func(project, dir string)) {
 }
 
 // Remove deletes the mirror of a repository that the listing no longer names,
-// and its project's directory when that is empty then. The mirror leaves its name
-// first, so a removal that is cut short leaves nothing that looks like a mirror.
+// and its project's directory when that is empty then.
 func (s *Store) Remove(repo platform.Repo) {
-	mirror, away := s.Path(repo), s.partial(repo)
+	mirror := s.Path(repo)
 	if _, err := os.Lstat(mirror); errors.Is(err, fs.ErrNotExist) {
 		return
 	}
 	s.upkeep.end(repo)
-	_ = os.RemoveAll(away)
-	if os.Rename(mirror, away) != nil {
-		// A full disk may refuse the rename, and is no reason to keep the mirror.
-		away = mirror
-	}
-	if err := os.RemoveAll(away); err != nil {
-		s.warn("could not remove the mirror of %s: %s", repo.Label(), err)
+	if !s.drop(repo) {
 		return
 	}
 	s.info("removed the mirror of project %s repository %s, which the listing no longer names", repo.ProjectID, repo.Name)
@@ -407,6 +470,22 @@ func (s *Store) Remove(repo platform.Repo) {
 	if err := syscall.Rmdir(filepath.Dir(mirror)); err != nil && err != syscall.ENOTEMPTY && err != syscall.EEXIST && err != syscall.ENOENT {
 		s.warn("could not remove the empty project directory %s: %s", repo.ProjectID, err)
 	}
+}
+
+// drop deletes the mirror, in which no git may run. The mirror leaves its name
+// first, so a removal that is cut short leaves nothing that looks like a mirror.
+func (s *Store) drop(repo platform.Repo) bool {
+	mirror, away := s.Path(repo), s.partial(repo)
+	_ = os.RemoveAll(away)
+	if os.Rename(mirror, away) != nil {
+		// A full disk may refuse the rename, and is no reason to keep the mirror.
+		away = mirror
+	}
+	if err := os.RemoveAll(away); err != nil {
+		s.warn("could not remove the mirror of %s: %s", repo.Label(), err)
+		return false
+	}
+	return true
 }
 
 func (s *Store) relative(path string) string {

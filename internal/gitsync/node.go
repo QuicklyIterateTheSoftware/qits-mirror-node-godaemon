@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// FirstRetry is the wait after a failed clone. It doubles up to MaxRetry.
+	// FirstRetry is the wait after a failed clone or fetch. It doubles up to MaxRetry.
 	FirstRetry = 30 * time.Second
 	MaxRetry   = 5 * time.Minute
 	// ListingRetry is the wait after a listing that failed.
@@ -56,7 +56,7 @@ type Node struct {
 
 var _ events.Listener = (*Node)(nil)
 
-// retry is a repository whose last clone failed.
+// retry is a repository whose last sync failed.
 type retry struct {
 	delay time.Duration
 	timer *time.Timer
@@ -258,7 +258,7 @@ func (n *Node) refreshOnce(all bool) (ended bool) {
 				"error", fmt.Sprint(bug), "stack", string(debug.Stack()))
 		}
 	}()
-	n.sweep.Do(n.c.Store.Sweep) // before the first job, which may be a clone
+	n.sweep.Do(func() { n.c.Store.Sweep(n.ctx) }) // before the first job, which may be a clone
 	fresh := n.read()
 	if fresh == nil {
 		return true // stopped
@@ -348,17 +348,16 @@ func (n *Node) syncOne(ctx context.Context, repo platform.Repo) {
 	}
 	if err != nil {
 		n.c.Log.Warn(err.Error())
-	}
-	if held {
-		n.forgetRetry(repo.ID)
+		n.retryLater(repo, held)
 	} else {
-		n.retryLater(repo)
+		n.forgetRetry(repo.ID)
 	}
 	n.checkInitialSync()
 }
 
-// retryLater has a failed clone tried again, with one timer per repository.
-func (n *Node) retryLater(repo platform.Repo) {
+// retryLater has a failed sync tried again, a fetch when the mirror is held, with
+// one timer per repository.
+func (n *Node) retryLater(repo platform.Repo, held bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.stopped {
@@ -372,7 +371,11 @@ func (n *Node) retryLater(repo platform.Repo) {
 		r.timer.Stop()
 		r.delay = min(2*r.delay, n.c.MaxRetry)
 	}
-	n.c.Log.Info(fmt.Sprintf("cloning %s again in %d s", repo.Label(), int64(r.delay.Seconds())))
+	what := "cloning"
+	if held {
+		what = "fetching"
+	}
+	n.c.Log.Info(fmt.Sprintf("%s %s again in %d s", what, repo.Label(), int64(r.delay.Seconds())))
 	r.timer = time.AfterFunc(r.delay, func() {
 		if !n.requestNamed(func(c *platform.Catalog) (platform.Repo, bool) { return c.ByID(repo.ID) }) {
 			n.forgetUnlisted(repo.ID)
@@ -381,7 +384,7 @@ func (n *Node) retryLater(repo platform.Repo) {
 }
 
 // pauseRetry stops the timer when a sync begins, because that sync is the retry. A
-// timer that fired meanwhile would earn one more run right after it, and clones
+// timer that fired meanwhile would earn one more run right after it, and syncs
 // that take longer than the delay would follow each other without any wait.
 func (n *Node) pauseRetry(id string) {
 	n.mu.Lock()
