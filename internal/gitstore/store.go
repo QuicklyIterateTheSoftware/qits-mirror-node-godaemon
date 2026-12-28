@@ -32,7 +32,7 @@
 // must expect this beside it:
 //
 //   - A fetch: refs change one by one, objects come before the ref that needs them.
-//   - git's upkeep: packs are replaced by others with the same objects.
+//   - git's upkeep: packs below 100 MB are replaced by others with the same objects.
 //   - The mirror's end. It leaves its name in one step, so it is found whole or
 //     not at all, but a git that already runs in it loses its files and fails. Its
 //     client must then not be told that the answer was complete.
@@ -60,6 +60,11 @@ import (
 
 const partialSuffix = ".git.clone"
 
+// bigPack is the size from which on a pack stays as it is. Workspaces hold hardlinks
+// to the packs (qits-5400): one that is written anew is on the disk twice, until the
+// last workspace with the old one ends.
+const bigPack = "100m"
+
 // Config is what a Store needs.
 type Config struct {
 	DataDir    string
@@ -73,12 +78,14 @@ type Config struct {
 type Store struct {
 	c      Config
 	upkeep *upkeep
-	locked sync.Map // RelativePath of each mirror whose upkeep failed on a lock file
+	// bigPack is the constant; a test takes a smaller one.
+	bigPack string
+	locked  sync.Map // RelativePath of each mirror whose upkeep failed on a lock file
 }
 
 // New touches nothing on disk.
 func New(c Config) *Store {
-	s := &Store{c: c}
+	s := &Store{c: c, bigPack: bigPack}
 	s.upkeep = newUpkeep(s.maintain)
 	return s
 }
@@ -244,13 +251,19 @@ func (s *Store) repack(ctx context.Context, repo platform.Repo, mirror string) {
 
 // maintain is the upkeep git would have started by itself after a fetch, but not
 // in the background, where nobody could end it. It mostly finds nothing to do.
+//
+// The setting comes with each run, so it holds for the mirrors that are there
+// already, and their config files stay as the Java daemon knows them. The task is
+// named because only gc heeds gc.bigPackThreshold: git 2.49 would take gc by itself,
+// 2.54 its geometric-repack, which does not.
 func (s *Store) maintain(ctx context.Context, repo platform.Repo) {
 	if !s.Held(repo) {
 		return
 	}
 	s.unlockUpkeep(repo)
-	res := s.c.Git.Run(ctx, []string{"-C", s.Path(repo), "maintenance", "run", "--auto", "--quiet"}, append(s.ceiling(repo),
-		settings("gc.autoDetach", "false", "maintenance.autoDetach", "false", "pack.threads", "1")...))
+	res := s.c.Git.Run(ctx, []string{"-C", s.Path(repo), "maintenance", "run", "--auto", "--quiet", "--task=gc"}, append(s.ceiling(repo),
+		settings("gc.autoDetach", "false", "maintenance.autoDetach", "false", "pack.threads", "1",
+			"gc.bigPackThreshold", s.bigPack)...))
 	if !res.OK() && lockLeft.MatchString(res.Output) {
 		// It may be the lock of a fetch that runs beside this, so it is left to the
 		// next fetch, which is the only writer when it begins.

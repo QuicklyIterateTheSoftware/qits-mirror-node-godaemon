@@ -263,6 +263,11 @@ not name, or ends a wait that Java did not.
 - git's own upkeep after a fetch (`git maintenance run --auto`) is a child of the daemon, one at a time
   and with one pack thread. In Java git put it into the background, where a removal ran into it and nobody
   reaped it.
+- That upkeep leaves a pack of 100 MB or more as it is and joins the smaller ones (`gc.bigPackThreshold`).
+  Workspaces hold hardlinks to the packs (qits-5400), so a big one that is written anew would be on the disk
+  twice until the last of them ends. The daemon hands the setting to each run: it holds for every mirror on the
+  volume, and none of their config files changes. With 50 such packs in one mirror git joins all but the
+  largest once. Java had no such limit.
 - When the githost refuses the token, git runs once more with a new one. In Java the refused token was
   used until it expired or another request had dropped it.
 - git never looks for a repository above the mirror's directory.

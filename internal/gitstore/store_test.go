@@ -3,6 +3,7 @@ package gitstore
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
 	"errors"
 	"fmt"
@@ -645,6 +646,50 @@ func (s *suite) packed() bool {
 	s.same("alpha")
 	packs, _ := filepath.Glob(mirror + "/objects/pack/*.pack")
 	return len(packs) <= 3
+}
+
+// Workspaces hold hardlinks to a mirror's packs (qits-5400): a big one that the upkeep
+// wrote anew would be on the disk twice. The mirror is one of an earlier version, whose
+// config file says nothing of it.
+func TestTheUpkeepKeepsABigPackAndJoinsTheSmallOnes(t *testing.T) {
+	s := newSuite(t)
+	big := make([]byte, 2<<20)
+	_, _ = rand.Read(big)
+	s.p.Seed("alpha")
+	standin.CommitFile(t, s.p.Bare("alpha"), "refs/heads/main", "big", big)
+	s.sync(s.alpha)
+	dir := s.store.Path(s.alpha) + "/objects/pack/"
+	packs, _ := filepath.Glob(dir + "*.pack")
+	if len(packs) != 1 {
+		t.Fatal(packs)
+	}
+	stem := strings.TrimSuffix(packs[0], ".pack")
+	before := map[string]fs.FileInfo{}
+	for _, end := range []string{".pack", ".idx", ".bitmap"} {
+		info, err := os.Stat(stem + end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[end] = info
+	}
+
+	asked := filepath.Join(t.TempDir(), "asked")
+	s.wrap(`case "$*" in *maintenance*) git config gc.bigPackThreshold >> `+asked+`;; esac`, time.Minute) // the next start
+	s.store.bigPack = "1m"
+	if !s.packed() { // six pushes, of a pack each
+		t.Error("the small packs were not joined:", s.log)
+	}
+	for end, info := range before {
+		if now, err := os.Stat(stem + end); err != nil || !os.SameFile(info, now) {
+			t.Errorf("the big pack's %s was written anew: %v", end, err)
+		}
+	}
+	standin.Git(t, s.store.Path(s.alpha), "fsck", "--strict")
+
+	// And a store as the daemon makes it has git keep packs from 100 MB on.
+	s.use(s.git.git, time.Minute)
+	s.sync(s.alpha)
+	standin.Await(t, "the upkeep", func() bool { return strings.HasSuffix(read(t, asked), "1m\n100m\n") })
 }
 
 // A git that finds maintenance.lock does nothing and exits with 0. A kill leaves it
