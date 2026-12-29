@@ -75,6 +75,9 @@ RUN binary=/out/qits-mirror-node; \
 #
 # THE HEALTHCHECK IS LIVENESS, NOT READINESS (qits-3004): `probe` asks the daemon's own /live. The
 # parts are ready independently, and the runner asks /ready/<part> itself before it routes each.
+# --start-interval, because the node's release steps wait until docker says "healthy" (qits-5564):
+# without it Docker Engine 25 and 26 make the first check only after --interval. It counts within
+# --start-period alone; a mirror that needs longer is then checked every --interval.
 FROM alpine:3.22 AS image
 RUN apk add --no-cache git git-daemon \
  && test -x "$(git --exec-path)/git-http-backend" \
@@ -92,7 +95,7 @@ ENV QITS_MIRROR_NODE_DATA_DIR=/var/lib/qits-mirror-node \
     QITS_MIRROR_NODE_IMAGES_DIR=/var/lib/qits-mirror-node-images
 USER 10001:10001
 WORKDIR /var/lib/qits-mirror-node
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=2 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --start-interval=1s --retries=2 \
   CMD ["/usr/local/bin/qits-mirror-node", "probe"]
 ENTRYPOINT ["/usr/local/bin/qits-mirror-node"]
 CMD []

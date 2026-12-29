@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,5 +80,23 @@ func TestAServerThatAcceptsAndStaysSilentIsNotLive(t *testing.T) {
 	defer func() { _ = l.Close() }()
 	if _, _, err := ask("http://"+l.Addr().String()+"/live", 100*time.Millisecond); err == nil {
 		t.Fatal("an answer from nobody")
+	}
+}
+
+// The node's release steps wait for docker's first check (qits-5564), and docker
+// uses the start interval only within a start period.
+func TestTheImageIsCheckedEverySecondWhileItStarts(t *testing.T) {
+	file, err := os.ReadFile("../../docker/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := regexp.MustCompile(`(?m)^HEALTHCHECK (.*)\\\n +CMD \["/usr/local/bin/qits-mirror-node", "probe"\]$`).FindSubmatch(file)
+	if check == nil {
+		t.Fatal("docker/Dockerfile has no HEALTHCHECK that runs the probe")
+	}
+	for _, option := range []string{"--start-period=20s", "--start-interval=1s"} {
+		if !strings.Contains(string(check[1]), option+" ") {
+			t.Errorf("the HEALTHCHECK has no %s: %s", option, check[1])
+		}
 	}
 }
