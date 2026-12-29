@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -176,7 +177,7 @@ func TestLinksInTheVolume(t *testing.T) {
 	if _, _, held := content(t, s, Registry, "/dangling"); held {
 		t.Error("dangling")
 	}
-	if held, err := s.Held(t.Context(), Registry); err != nil || !slices.Equal(held, []string{"/link"}) {
+	if held, err := s.Held(t.Context(), Registry); err != nil || !slices.Equal(held, []HeldFile{{Path: "/link", Size: 7}}) {
 		t.Error(held, err)
 	}
 	put(t, s, Registry, "/dangling", "replaced", "")
@@ -434,14 +435,19 @@ func TestTheCutOffComparesWholeMilliseconds(t *testing.T) {
 
 func TestHeldNamesTheCachedFilesOnly(t *testing.T) {
 	s := newStore(t)
-	put(t, s, Registry, "/b/x.jar", "x", "")
+	put(t, s, Registry, "/b/x.jar", "xyz", "")
 	put(t, s, Registry, "/a", "x", "")
-	put(t, s, Registry, "/.hidden/y.jar", "x", "")
+	put(t, s, Registry, "/.hidden/y.jar", "hello", "")
 	put(t, s, Mirror, "/m", "x", "")
 	write(t, on(s, "registry/b/.secret"), "x")
 	create(t, s, Registry, "/b/z.jar", "x")
 	held, err := s.Held(t.Context(), Registry)
-	if err != nil || !slices.Equal(held, []string{"/.hidden/y.jar", "/a", "/b/x.jar"}) {
+	want := []HeldFile{
+		{Path: "/.hidden/y.jar", Size: 5},
+		{Path: "/a", Size: 1},
+		{Path: "/b/x.jar", Size: 3},
+	}
+	if err != nil || !slices.Equal(held, want) {
 		t.Error(held, err)
 	}
 	if held, err := New(on(s, "missing"), 0, nil).Held(t.Context(), Registry); held != nil || err != nil {
@@ -461,6 +467,49 @@ func TestHeldNamesTheCachedFilesOnly(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(on(s, "registry/b"), 0o755) })
 	if held, err := s.Held(t.Context(), Registry); held != nil || err == nil {
 		t.Error("a list that misses files looks whole: ", held)
+	}
+}
+
+type failingInfoEntry struct {
+	name string
+	err  error
+}
+
+func (e failingInfoEntry) Name() string               { return e.name }
+func (e failingInfoEntry) IsDir() bool                { return false }
+func (e failingInfoEntry) Type() fs.FileMode          { return 0 }
+func (e failingInfoEntry) Info() (fs.FileInfo, error) { return nil, e.err }
+
+func TestHeldSkipsAFileThatVanishesBeforeInfo(t *testing.T) {
+	s := newStore(t)
+	put(t, s, Registry, "/a", "alpha", "")
+	put(t, s, Registry, "/b", "beta-bytes", "")
+	base := on(s, "registry")
+	removed := false
+	held, err := heldWalk(t.Context(), base, func(root string, fn fs.WalkDirFunc) error {
+		return filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+			if err == nil && name == filepath.Join(base, "a") {
+				if rmErr := os.Remove(name); rmErr != nil {
+					t.Fatal(rmErr)
+				}
+				removed = true
+			}
+			return fn(name, entry, err)
+		})
+	})
+	if !removed {
+		t.Fatal("never visited /a")
+	}
+	if err != nil || !slices.Equal(held, []HeldFile{{Path: "/b", Size: 10}}) {
+		t.Errorf("held=%v err=%v", held, err)
+	}
+
+	// Any other Info() error still fails the walk so the list does not look whole.
+	held, err = heldWalk(t.Context(), base, func(root string, fn fs.WalkDirFunc) error {
+		return fn(filepath.Join(root, "x"), failingInfoEntry{name: "x", err: fs.ErrPermission}, nil)
+	})
+	if held != nil || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("held=%v err=%v", held, err)
 	}
 }
 

@@ -12,35 +12,61 @@ import (
 	"strings"
 )
 
-// Held is every cached file of a part, by the path it is stored under. Hidden
-// files are none. An error means that the list may miss some.
-func (s *Store) Held(ctx context.Context, part Part) ([]string, error) {
+// HeldFile is one cached file of a part, by the path it is stored under and its
+// size in bytes.
+type HeldFile struct {
+	Path string
+	Size int64
+}
+
+// Held is every cached file of a part, by the path it is stored under, with its
+// size in bytes. Hidden files are none. A file that vanishes between listing
+// and stat is skipped. An error means that the list may miss some.
+func (s *Store) Held(ctx context.Context, part Part) ([]HeldFile, error) {
 	base := filepath.Join(s.root, string(part))
 	if info, err := os.Stat(base); err != nil || !info.IsDir() {
 		return nil, nil
 	}
-	var paths []string
-	err := filepath.WalkDir(base, func(name string, entry fs.DirEntry, err error) error {
-		if err := errors.Join(ctx.Err(), err); err != nil {
+	return heldWalk(ctx, base, filepath.WalkDir)
+}
+
+func heldWalk(ctx context.Context, base string, walk func(string, fs.WalkDirFunc) error) ([]HeldFile, error) {
+	var files []HeldFile
+	err := walk(base, func(name string, entry fs.DirEntry, err error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if strings.HasPrefix(entry.Name(), ".") {
 			return nil
 		}
-		regular := entry.Type().IsRegular()
-		if entry.Type()&fs.ModeSymlink != 0 {
+		switch {
+		case entry.Type().IsRegular():
+			info, err := entry.Info()
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil
+				}
+				return err
+			}
+			files = append(files, HeldFile{Path: name[len(base):], Size: info.Size()})
+		case entry.Type()&fs.ModeSymlink != 0:
 			info, err := os.Stat(name)
-			regular = err == nil && info.Mode().IsRegular()
-		}
-		if regular {
-			paths = append(paths, name[len(base):])
+			if err == nil && info.Mode().IsRegular() {
+				files = append(files, HeldFile{Path: name[len(base):], Size: info.Size()})
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return paths, nil
+	return files, nil
 }
 
 // MirrorOverCap is whether mirror/ is, by what is known without a walk, over its

@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -314,12 +315,74 @@ func TestEachRunSaysWhatItDeletedOrWhyNot(t *testing.T) {
 	}
 	for _, line := range []string{
 		`level=INFO msg="inventory sync, registry files: 0 kept, 1 deleted, 0 skipped (0 written since the read began, 0 in use)"`,
+		`level=INFO msg="artifacts: the registry part holds 0 files, 0 bytes"`,
 		`level=WARN msg="inventory sync, images: nothing deleted because qits-artifacts' digests: ` + w.server.URL + digests.path + ` answered 503"`,
 		`level=INFO msg="inventory sync: qits-artifacts lists 1 paths on 1 pages"`,
 	} {
 		if !strings.Contains(w.log.String(), line) {
 			t.Errorf("%s is not in\n%s", line, w.log)
 		}
+	}
+}
+
+func TestNormalSyncLogsRegistrySizeAndRefusedSyncLogsNone(t *testing.T) {
+	w := newWorld(t)
+	w.cached(jar, old)
+	w.cached(pom, old)
+	w.cached(goneJar, old)
+	w.cached(goneTgz, time.Now().Add(time.Minute)) // spared by the grace window
+	w.cached(tgz, old)                             // spared while held open
+	w.put(artifactstore.Mirror, "/ci-baselines/blob", old)
+	w.files(jar, pom)
+
+	hit, err := w.artifacts.Open(artifactstore.Registry, tgz)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := w.sync(true, nil, time.Hour)
+	s.run()
+
+	wantBytes := len("bytes of "+jar) + len("bytes of "+pom) + len("bytes of "+goneTgz) + len("bytes of "+tgz)
+	for _, line := range []string{
+		`level=INFO msg="inventory sync, registry files: 2 kept, 1 deleted, 2 skipped (1 written since the read began, 1 in use)"`,
+		fmt.Sprintf(`level=INFO msg="artifacts: the registry part holds 4 files, %d bytes"`, wantBytes),
+	} {
+		if !strings.Contains(w.log.String(), line) {
+			t.Errorf("%s is not in\n%s", line, w.log)
+		}
+	}
+
+	// Once the busy file is released, the next sync deletes it and reports the smaller size.
+	_ = hit.Close()
+	s.run()
+	wantAfter := len("bytes of "+jar) + len("bytes of "+pom) + len("bytes of "+goneTgz)
+	afterLine := fmt.Sprintf(`level=INFO msg="artifacts: the registry part holds 3 files, %d bytes"`, wantAfter)
+	if !strings.Contains(w.log.String(), afterLine) {
+		t.Errorf("%s is not in\n%s", afterLine, w.log)
+	}
+
+	// When the list is refused, no walk runs and no size line is logged.
+	refused := newWorld(t)
+	file := refused.cached(goneJar, old)
+	if os.Geteuid() != 0 {
+		dir := filepath.Dir(file)
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	}
+	refused.answers(files, 503, `{"message":"still being copied"}`)
+	refused.sync(true, nil, time.Hour).run()
+	out := refused.log.String()
+	if !strings.Contains(out, `level=WARN msg="inventory sync, registry files: nothing deleted because `) {
+		t.Errorf("missing refusal WARN in\n%s", out)
+	}
+	if strings.Contains(out, "the cache could not be listed") {
+		t.Errorf("walk ran on refused list:\n%s", out)
+	}
+	if strings.Contains(out, "artifacts: the registry part holds") {
+		t.Errorf("size line logged on refused list:\n%s", out)
 	}
 }
 

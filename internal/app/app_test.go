@@ -160,7 +160,7 @@ func TestReadinessWithGitOffIsTheArtifactsPartAlone(t *testing.T) {
 	expect(t, main, "/ready/git", 503, "the git part of this mirror is off\n")
 	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 404, "the git part of this mirror is off\n")
 	for _, path := range []string{"/artifacts", "/artifacts/", "/artifacts/mirror/npm/npmjs/x.tgz"} {
-		expect(t, main, path, 404, "no such artifacts upstream: /artifacts/registry/ or /artifacts/mirror/\n")
+		expect(t, main, path, 404, "no such artifacts upstream: /artifacts/registry/\n")
 	}
 }
 

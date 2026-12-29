@@ -234,7 +234,7 @@ not name, or ends a wait that Java did not.
   Java refused only the cursor that was asked with, and could go round others 100,000 times.
 - A field that is there twice, bytes that are not UTF-8, and another type than `application/json`.
 - An answer that stalls for 60 s in its body, a page over 32 MiB, a list over 500,000 entries.
-- An INFO line more says how long each list is. A run that a stop breaks off logs nothing.
+- An INFO line more says how long each list is, and after a registry sync another says how many files and bytes `registry/` holds. A run that a stop breaks off logs nothing.
 
 **Repository listing**: each of these deletes less than Java does, or ends a wait that Java did not.
 
@@ -330,6 +330,7 @@ not name, or ends a wait that Java did not.
   failed:`.
 - An error about an upstream never contains its URL, except the listing's: they name the door that was
   asked, as Java's do.
+- The 404 for an unknown artifacts upstream names `/artifacts/registry/` only, not `/artifacts/mirror/`.
 
 **HTTP**
 

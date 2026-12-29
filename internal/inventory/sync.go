@@ -136,6 +136,9 @@ func (s *Sync) run() []outcome {
 	for _, o := range outcomes {
 		if o.reason == nil {
 			s.c.Log.Info(o.summary())
+			if o.kind == "registry files" {
+				s.c.Log.Info(fmt.Sprintf("artifacts: the registry part holds %d files, %d bytes", o.heldFiles, o.heldBytes))
+			}
 		} else {
 			s.c.Log.Warn(o.summary())
 		}
@@ -150,6 +153,9 @@ type outcome struct {
 	// kept is listed. The others are not: young was put in place since the read
 	// began, busy is in use or could not be deleted.
 	kept, deleted, young, busy int
+	// heldFiles and heldBytes are what remains in registry/ after a whole run.
+	heldFiles int
+	heldBytes int64
 }
 
 // summary is the log line. The change-over from the Java daemon compares it.
@@ -184,28 +190,36 @@ func (s *Sync) registry() outcome {
 		o.reason = fmt.Errorf("the cache could not be listed (%w)", err)
 		return o
 	}
-	for _, path := range held {
+	for _, f := range held {
 		if s.ctx.Err() != nil {
 			return o
 		}
-		if isListed(listed, path) {
+		if isListed(listed, f.Path) {
 			o.kept++
+			o.heldFiles++
+			o.heldBytes += f.Size
 			continue
 		}
-		removal, err := s.c.Artifacts.Remove(artifactstore.Registry, path, began)
+		removal, err := s.c.Artifacts.Remove(artifactstore.Registry, f.Path, began)
 		if err != nil {
-			s.c.Log.Warn(fmt.Sprintf("inventory sync: registry%s could not be deleted (%v)", path, err))
+			s.c.Log.Warn(fmt.Sprintf("inventory sync: registry%s could not be deleted (%v)", f.Path, err))
 			o.busy++
+			o.heldFiles++
+			o.heldBytes += f.Size
 			continue
 		}
 		switch removal {
 		case artifactstore.Deleted:
 			o.deleted++
-			s.c.Log.Debug("inventory sync: deleted registry" + path)
+			s.c.Log.Debug("inventory sync: deleted registry" + f.Path)
 		case artifactstore.Young:
 			o.young++
+			o.heldFiles++
+			o.heldBytes += f.Size
 		case artifactstore.Busy:
 			o.busy++
+			o.heldFiles++
+			o.heldBytes += f.Size
 		}
 	}
 	return o

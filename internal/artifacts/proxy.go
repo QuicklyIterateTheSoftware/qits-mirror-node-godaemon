@@ -232,7 +232,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	target, ok := route(r.RequestURI)
 	if !ok {
 		stream.Plain(w, r, http.StatusNotFound,
-			"no such artifacts upstream: /artifacts/registry/ or /artifacts/mirror/\n")
+			"no such artifacts upstream: /artifacts/registry/\n")
 		return
 	}
 	path, _, hasQuery := strings.Cut(target, "?")
