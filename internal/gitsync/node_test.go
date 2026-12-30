@@ -456,8 +456,8 @@ func TestAFailedFetchIsRepeated(t *testing.T) {
 	if why := w.node.NotReadyBecause(); why != "" {
 		t.Error("the part is not ready while a fetch is repeated: ", why)
 	}
-	if _, ok := w.node.Servable(w.p.ProjectID, "alpha"); !ok {
-		t.Error("the mirror is not served while its fetch is repeated")
+	if !w.store.Held(a) {
+		t.Error("the mirror is not held while its fetch is repeated")
 	}
 	close(asked)
 	standin.Await(t, "the pushed commit", func() bool {
@@ -607,27 +607,12 @@ func TestARetryThatWaitsWhileItsRepositoryLeavesTheListingIsForgotten(t *testing
 	}
 }
 
-func TestAPushIsFetchedAndServedByIDAndSlug(t *testing.T) {
+func TestAPushIsFetchedByAddress(t *testing.T) {
 	w := newWorld(t, "git", "")
 	a := w.repo("r-a", "alpha")
 	w.p.Seed("alpha")
-	if _, ok := w.node.Servable(w.p.Slug, "alpha"); ok {
-		t.Error("served before any listing")
-	}
 	w.reads(platform.NewCatalog([]platform.Repo{a, w.repo("r-b", "beta")}, map[string]string{w.p.Slug: w.p.ProjectID},
 		map[string]bool{w.p.ProjectID: true}, true), false)
-	for _, project := range []string{w.p.Slug, w.p.ProjectID} {
-		for _, name := range []string{"alpha", "alpha.git"} {
-			if got, ok := w.node.Servable(project, name); !ok || got != a.RelativePath() {
-				t.Error(project, name, got, ok)
-			}
-		}
-	}
-	for _, no := range [][2]string{{w.p.Slug, "beta"}, {w.p.Slug, "gamma"}, {"other", "alpha"}, {"..", "alpha"}, {"", ""}} {
-		if got, ok := w.node.Servable(no[0], no[1]); ok || got != "" {
-			t.Error(no, got)
-		}
-	}
 	standin.Commit(t, w.p.Bare("alpha"), "refs/heads/main", "second")
 	readings := w.read()
 	w.node.Frame(standin.Frame("SCMPublishCommit", map[string]string{"repoId": "unknown", "projectId": w.p.Slug, "repoName": "alpha"}))
@@ -802,8 +787,8 @@ func TestAListingThatFailsForLongCostsNothing(t *testing.T) {
 	before := w.read()
 	w.node.Frame(standin.Frame("RepositoryDeleted", nil))
 	standin.Await(t, "some readings", func() bool { return w.read() > before+5 })
-	if _, ok := w.node.Servable(w.p.ProjectID, "alpha"); !ok || w.node.NotReadyBecause() != "" {
-		t.Error("no longer served")
+	if !w.store.Held(a) || w.node.NotReadyBecause() != "" {
+		t.Error("no longer held or ready")
 	}
 	// Pushes are followed all the same.
 	standin.Commit(t, w.p.Bare("alpha"), "refs/heads/main", "second")
@@ -976,9 +961,7 @@ func TestTheWholeGitPartFollowsThePlatform(t *testing.T) {
 	w.p.List("r-a", "archived_alpha")
 	w.p.Send(standin.Frame("RepositoryArchived", map[string]string{"repositoryId": "r-a", "newName": "archived_alpha"}))
 	standin.Await(t, "the archive", func() bool {
-		_, now := w.node.Servable(w.p.Slug, "archived_alpha")
-		_, before := w.node.Servable(w.p.Slug, "alpha")
-		return now && !before && !there(w.store.Path(a))
+		return w.store.Held(w.repo("", "archived_alpha")) && !there(w.store.Path(a))
 	})
 	if head(w.repo("", "archived_alpha")) != second || w.p.Connects() != connects {
 		t.Error("the archive's content, or a reconnect")

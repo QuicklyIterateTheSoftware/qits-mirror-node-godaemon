@@ -20,7 +20,6 @@ import (
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/probe"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/settings"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/standin"
-	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/stream"
 )
 
 // noServers is the watch of a mirror whose platform is an address: always content.
@@ -122,7 +121,7 @@ const (
 	noGit       = "the repository listing has not been read yet"
 	noArtifacts = "no token has been obtained yet"
 	notImages   = `{"errors":[{"code":"NAME_UNKNOWN","message":"this cache serves the registry API under /v2/ only"}]}`
-	nothingElse = "this mirror serves /git/, /artifacts/, /npm/npmjs/, /ready and /live, and nothing else\n"
+	nothingElse = "this mirror serves /artifacts/, /npm/npmjs/, /ready and /live, and nothing else\n"
 )
 
 // Java: MirrorNodeEndToEndTest.theMirrorServesUploadPackFollowsPushesAndRefusesEverythingElse,
@@ -135,8 +134,8 @@ func TestAGitMirrorIsLiveWhileItIsNotReadyAndTheProbeFindsIt(t *testing.T) {
 	expect(t, main, "/ready/git", 503, "not ready: "+noGit+"\n")
 	expect(t, main, "/ready/artifacts", 503, "the artifacts part of this mirror is off\n")
 	expect(t, main, "/ready/images", 503, "the images part of this mirror is off\n")
-	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 404, "this mirror does not hold p/r\n")
-	expect(t, main, "/git/p/r/info/refs?service=git-receive-pack", 403, "this mirror is read-only: only git-upload-pack is served\n")
+	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 403, nothingElse)
+	expect(t, main, "/git/p/r/info/refs?service=git-receive-pack", 403, nothingElse)
 	expect(t, main, "/artifacts/registry/artifacts/maven/x.jar", 404, "the artifacts part of this mirror is off\n")
 	expect(t, main, "/v2/", 403, nothingElse)
 	if code := probing(main, false); code != probe.Live {
@@ -158,7 +157,7 @@ func TestReadinessWithGitOffIsTheArtifactsPartAlone(t *testing.T) {
 		t.Error(status)
 	}
 	expect(t, main, "/ready/git", 503, "the git part of this mirror is off\n")
-	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 404, "the git part of this mirror is off\n")
+	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 403, nothingElse)
 	for _, path := range []string{"/artifacts", "/artifacts/", "/artifacts/mirror/npm/npmjs/x.tgz"} {
 		expect(t, main, path, 404, "no such artifacts upstream: /artifacts/registry/\n")
 	}
@@ -166,11 +165,10 @@ func TestReadinessWithGitOffIsTheArtifactsPartAlone(t *testing.T) {
 
 // Java: ArtifactsProxyTest.withTheArtifactsPartOffArtifactsAre404AndReadyIsGitAlone.
 func TestWithTheArtifactsPartOffArtifactsAre404AndReadyIsGitAlone(t *testing.T) {
-	served := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { stream.Plain(w, r, 200, "git\n") })
 	ready := func() string { return "" }
 	a := &App{log: logging.Discard()}
 	var err error
-	if a.main, err = a.bind("127.0.0.1", 0, mainHandler(doors.Parts{Git: ready}, served, nil)); err != nil {
+	if a.main, err = a.bind("127.0.0.1", 0, mainHandler(doors.Parts{Git: ready}, nil)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -185,7 +183,8 @@ func TestWithTheArtifactsPartOffArtifactsAre404AndReadyIsGitAlone(t *testing.T) 
 	expect(t, main, "/ready/git", 200, "ready\n")
 	expect(t, main, "/ready/artifacts", 503, "the artifacts part of this mirror is off\n")
 	expect(t, main, "/live", 200, "live\n")
-	expect(t, main, "/git/p/r%2F../x", 200, "git\n")
+	expect(t, main, "/git/p/r/info/refs?service=git-upload-pack", 403, nothingElse)
+	expect(t, main, "/git/p/r%2F../x", 403, nothingElse)
 }
 
 // Java: ImageCacheEndToEndTest.anImagesOnlyMirrorServesLiveAndItsReadinessAndTheProbeFindsIt.

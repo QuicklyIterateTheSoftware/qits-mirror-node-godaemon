@@ -86,7 +86,7 @@ func (n *Node) Start() { n.refresh(false) }
 
 // Stop ends everything and waits for it, git children included, for at most
 // limit. It answers whether all of it has ended. What is asked afterwards is
-// ignored; Servable goes on answering.
+// ignored.
 func (n *Node) Stop(limit time.Duration) bool {
 	n.mu.Lock()
 	n.stopped = true
@@ -114,8 +114,8 @@ func (n *Node) Stop(limit time.Duration) bool {
 
 // NotReadyBecause is the readiness of the git part, a doors.Readiness: "" once
 // every repository of a listing has been held and while the stream is connected.
-// A mirror that lacks a repository answers 404 for it, and one without the stream
-// may be behind the githost by any time.
+// A mirror that lacks a repository is incomplete on disk, and one without the
+// stream may be behind the githost by any time.
 func (n *Node) NotReadyBecause() string {
 	n.mu.Lock()
 	catalog, done, connected := n.catalog, n.initialDone, n.connected
@@ -135,22 +135,6 @@ func (n *Node) NotReadyBecause() string {
 		return "the event stream is not connected"
 	}
 	return ""
-}
-
-// Servable is the mirror that serves /git/<project>/<name>, relative to the data
-// directory. project is the project's id or slug, name is with or without ".git".
-// It is false when the listing does not name the repository or its mirror is not
-// held yet.
-func (n *Node) Servable(project, name string) (string, bool) {
-	catalog := n.newest()
-	if catalog == nil {
-		return "", false
-	}
-	repo, ok := catalog.ByAddress(project, name)
-	if !ok || !n.c.Store.Held(repo) {
-		return "", false
-	}
-	return repo.RelativePath(), true
 }
 
 func (n *Node) newest() *platform.Catalog {

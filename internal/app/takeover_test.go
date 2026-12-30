@@ -180,7 +180,7 @@ func TestItTakesOverTheVolumesOfTheJavaDaemon(t *testing.T) {
 		var is answered
 		switch {
 		case strings.HasPrefix(what, "refs of "):
-			is.Body = standin.Git(t, "", "ls-remote", m.gitURL(strings.TrimPrefix(what, "refs of ")))
+			is.Body = standin.Git(t, "", "ls-remote", w.mirrorOf(strings.TrimPrefix(what, "refs of ")))
 		case strings.HasPrefix(what, "/artifacts/"):
 			is = answerOf(t, m.main, "/artifacts/registry"+what)
 		default:
@@ -190,7 +190,7 @@ func TestItTakesOverTheVolumesOfTheJavaDaemon(t *testing.T) {
 			t.Errorf("%s: %+v, Java's was %+v", what, is, want)
 		}
 	}
-	standin.Git(t, "", "clone", "--quiet", m.gitURL("alpha"), t.TempDir()+"/clone")
+	standin.Git(t, "", "clone", "--quiet", w.mirrorOf("alpha"), t.TempDir()+"/clone")
 	if asked := w.registry.Requests(); len(asked) != 0 {
 		t.Error("asked the registry for", asked)
 	}

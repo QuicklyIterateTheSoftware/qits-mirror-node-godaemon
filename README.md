@@ -3,8 +3,9 @@
 The **node mirror** in Go: one container per build node, started by the node's system runner, that
 serves what the node's builds read most. It has three independent parts:
 
-- **git**: bare mirrors of the platform's repositories, served read-only over HTTP and kept fresh by
-  the event stream.
+- **git**: bare mirrors of the platform's repositories on disk (for workspace hardlinking and
+  read-only object borrowing in releases), kept fresh by the event stream. It does not serve
+  `/git/` over HTTP.
 - **artifacts**: a read-through cache in front of qits-artifacts (Maven, npm, Go, and the
   picture baselines of web app releases: the blobs of its repository `ci-baselines`).
 - **images**: a read-through cache for the container images the node's builder pulls.
@@ -68,7 +69,7 @@ With only the images part on, the image listener answers them; otherwise the mai
 | Package | What | Java |
 |---|---|---|
 | `cmd/qits-mirror-node` | arguments and exit codes | `Main` |
-| `internal/app` | the wiring: directories, listeners, which part answers what, the order of start and stop | `Main.run`, `GitHttpServer.onRequest` |
+| `internal/app` | the wiring: directories, listeners, which part answers what, the order of start and stop | `Main.run` |
 | `internal/settings` | the environment | `MirrorNodeSettings` |
 | `internal/names` | whether a name server answers, at the start and while the mirror runs | – |
 | `internal/probe` | the health check | `Probe` |
@@ -84,7 +85,6 @@ With only the images part on, the image listener answers them; otherwise the mai
 | `internal/events` | the event stream | `EventFollower`, `SseParser`, `RepoEvent` |
 | `internal/gitsync` | when which mirror is cloned, fetched or removed, and the git part's readiness; its package comment has the wiring | `MirrorNode`, `SyncQueue` |
 | `internal/gitstore` | the mirrors on disk and the git children; its package comment says what a reader may rely on | `MirrorStore`, `GitRunner` |
-| `internal/githttp` | the git part's HTTP side: `/git/…` through `git http-backend`; its package comment says when an answer is whole | `GitHttpServer` |
 | `internal/contracts` | tests only: the consumer pacts | `GithostPactTest`, `ProjectsPactTest`, `InventoryPactTest` |
 | `internal/standin` | tests only: a platform with a real githost, and its registry | `StandInPlatform`, `Gits`, `StandInRegistry` |
 | `internal/logging`, `internal/buildinfo` | the redacting logger, the name and version | `MirrorNodeBinary` |
@@ -157,7 +157,7 @@ token), qits-projects and the githost (the repository listing), qits-artifacts (
     QITS_GOLDEN_UPDATE=true CGO_ENABLED=1 go test ./internal/contracts -run TestOwnPacts
 
 A new request without a pact or a written reason fails `TestEveryCallHasAPact`. The event stream has none,
-because its answer never ends. What the mirror passes on for git, Maven, npm, Go and buildkit is no contract
+because its answer never ends. What the mirror passes on for Maven, npm, Go and buildkit is no contract
 of its own. No pact can say that a page's `next` is its last entry, because no provider state has two pages;
 that nothing comes after the last entry is in the pact.
 
@@ -296,24 +296,8 @@ not name, or ends a wait that Java did not.
   no refresh any more until the next start.
 - There is one retry at a time per repository. In Java each failed clone started its own, which went on
   beside the others.
-
-**Git over HTTP**
-
-- An answer ends cleanly only when the whole request was handed over, git exited with 0 and the mirror is
-  still the one it began with. Java ended it cleanly whenever git's output ended, so that a git that was
-  killed or lost its mirror left an answer that looked complete. Now it is a 500 while nothing was sent
-  (Java: often an empty 200), and a reset after that. That holds for a git that refuses, too (`not our
-  ref`); its message is sent before the reset, and git clients print it.
-- A git that sends nothing for 10 minutes while the mirror waits for it is ended, and a client that sends
-  nothing of its request for 10 minutes is cut. In Java either kept one of the eight places for ever.
-- A client that leaves while it waits for a place gives up its turn. Java started a git for it.
-- After a 500 or a 503 for a request that git had, the connection is closed.
-- Every `service` in the query must be `git-upload-pack`, and git gets that alone as its query. Java looked
-  at the first one, git at the last; Java also took `Service=` and `;` between parameters, and never
-  answered a query with a broken escape.
-- A header block of git's that is empty, or whose status is not between 200 and 599, is a 500. Java sent
-  such a status on. git's own words behind the status are not passed on, nor is a `Transfer-Encoding`.
-- `served …` is logged for whole answers only. Java logged it for the others as well.
+- The mirror does not serve `/git/` over HTTP (qits-6037); requests under `/git/` receive 403. Workspaces
+  and releases read the bare mirrors directly from disk.
 
 **Sync queue**
 
@@ -349,7 +333,7 @@ not name, or ends a wait that Java did not.
 
 - A stop waits, within its 6 s, until git, the downloads and the inventory sync have ended. Java waited for
   the event stream alone, up to 5 s, and its git children were killed with the container. Whoever still
-  waits for a file or for git is told that the mirror is stopping. Answers that are being sent on the main port
+  waits for a file is told that the mirror is stopping. Answers that are being sent on the main port
   get up to 2 s of the 6 to end, then they are cut.
 - A stop by a signal exits with 0. The Java daemon ended with 143 (seen on the JVM, not on the native binary).
 - The first token and the housekeeping of the artifacts volume begin after the listeners are up, not

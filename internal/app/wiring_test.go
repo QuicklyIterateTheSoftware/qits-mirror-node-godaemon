@@ -163,10 +163,6 @@ func (m *mirror) awaitReady() {
 	m.awaitDoor("/ready", "ready\n")
 }
 
-func (m *mirror) gitURL(name string) string {
-	return "http://" + m.main + "/git/" + m.platform.Slug + "/" + name + ".git"
-}
-
 func (m *mirror) wantArtifact(path string) {
 	m.Helper()
 	expect(m.T, m.main, "/artifacts/registry"+path, 200, string(m.files[path]))
@@ -302,25 +298,24 @@ func TestAWholeMirrorBecomesReadyPartByPartAndServesAll(t *testing.T) {
 	m.awaitDoor("/ready/artifacts", "ready\n")
 	m.awaitDoor("/ready/git", "not ready: initial sync: 0 of 2 repositories held\n")
 	expect(t, m.main, "/ready", 503, "not ready: git: initial sync: 0 of 2 repositories held\n")
-	expect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack", 404, "this mirror does not hold demo/alpha\n")
+	expect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack", 403, nothingElse)
 
 	w.toPlatform.release("/git/")
 	m.awaitDoor("/ready/git", "not ready: the event stream is not connected\n")
 	w.platform.OpenStream()
 	m.awaitReady()
 
+	expect(t, m.main, "/ready/git", 200, "ready\n")
+	expect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack", 403, nothingElse)
 	clone := t.TempDir()
-	standin.Git(t, clone, "clone", "--quiet", m.gitURL("alpha"), "alpha")
+	standin.Git(t, clone, "clone", "--quiet", w.mirrorOf("alpha"), "alpha")
 	if standin.Git(t, clone+"/alpha", "log", "-1", "--format=%s") != "first commit of alpha" {
 		t.Error("the clone has another commit")
-	}
-	if out, err := standin.TryGit(t, clone+"/alpha", "push", "origin", "HEAD:refs/heads/x"); err == nil || !strings.Contains(out, "403") {
-		t.Errorf("a push: %v %s", err, out)
 	}
 	commit := standin.Commit(t, w.platform.Bare("alpha"), "refs/heads/main", "second")
 	w.platform.Send(standin.Frame("SCMPublishCommit", map[string]string{"repoId": "repo-alpha"}))
 	standin.Await(t, "the pushed commit", func() bool {
-		return strings.HasPrefix(standin.Git(t, clone, "ls-remote", m.gitURL("alpha"), "refs/heads/main"), commit)
+		return strings.HasPrefix(standin.Git(t, clone, "ls-remote", w.mirrorOf("alpha"), "refs/heads/main"), commit)
 	})
 
 	for range 2 {
@@ -437,11 +432,11 @@ func TestEveryChoiceOfPartsStartsAnswersAndStops(t *testing.T) {
 					expect(t, m.doors(), "/ready/"+part, 503, "the "+part+" part of this mirror is off\n")
 				}
 			}
-			switch {
-			case git:
-				standin.Git(t, dir, "ls-remote", m.gitURL("alpha"))
-			case artifacts:
-				expect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack", 404, "the git part of this mirror is off\n")
+			if git {
+				standin.Git(t, dir, "ls-remote", w.mirrorOf("alpha"))
+			}
+			if m.main != "" {
+				expect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack", 403, nothingElse)
 			}
 			switch {
 			case artifacts:
@@ -483,10 +478,10 @@ echo $$ >> "$HOME/pids"
 while :; do sleep 1; done
 `
 
-// Everything that a stop could wait for hangs: git under a sync and under a
-// client, the githost's listing, the token endpoint, the registry under a
-// download, a fill and the inventory, a name server under its check, and a client that reads
-// nothing. Docker kills the container after 10 s.
+// Everything that a stop could wait for hangs: git under a sync, the githost's
+// listing, the token endpoint, the registry under a download, a fill and the
+// inventory, a name server under its check, and a client that reads nothing.
+// Docker kills the container after 10 s.
 func TestAStopIsQuickWhateverHangs(t *testing.T) {
 	for name, more := range map[string]string{
 		"git has to be killed": "",
@@ -533,9 +528,8 @@ func TestAStopIsQuickWhateverHangs(t *testing.T) {
 			w.toRegistry.awaitHeld(t, "/artifacts/", 1) // the inventory sync
 			standin.Await(t, "the two syncs", func() bool { return len(gits("pids")) == 2 })
 
-			// Two clients of the git that hangs, one of a download, one of a fill.
+			// Clients of a download, a fill, and a slow cached read.
 			clients := map[string]*client{
-				"git":      connect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack"),
 				"download": connect(t, m.main, "/artifacts/registry"+jar),
 				"fill":     connect(t, m.images, "/v2/r/"+image+"/blobs/"+w.blob),
 				"slow":     connect(t, m.main, "/artifacts/registry"+large),
@@ -543,7 +537,6 @@ func TestAStopIsQuickWhateverHangs(t *testing.T) {
 			clients["slow"].want(t, "HTTP/1.1 200 OK")
 			w.toRegistry.awaitHeld(t, "/artifacts/", 2)
 			w.toRegistry.awaitHeld(t, "/v2/", 1)
-			standin.Await(t, "the git of a client", func() bool { return len(gits("pids")) == 3 })
 
 			w.toPlatform.hold("/githost/")
 			w.platform.Send(standin.Frame("RepositoryDeleted", nil))
@@ -572,7 +565,6 @@ func TestAStopIsQuickWhateverHangs(t *testing.T) {
 			// Whoever waits is told so, because the listener outlives the parts.
 			clients["download"].wantStopping(t, 502)
 			if more == "" {
-				clients["git"].wantStopping(t, 503)
 				for _, pid := range gits("pids") {
 					if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
 						t.Errorf("the git %d is still there (%v)", pid, err)
