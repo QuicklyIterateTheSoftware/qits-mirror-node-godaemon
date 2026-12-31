@@ -32,13 +32,10 @@ list; each case there has a test. The same goes for `internal/inventory` and "Wh
 **The runner's contract**: a part that cannot serve must be 503 on its readiness door, because the
 runner sends builds to whatever says 200. `/live` is 200 whatever the parts say.
 
-**The end of git's output is not a whole answer.** `internal/githttp` ends one cleanly only after
-`exchange.run` has checked everything its package comment names; whatever else can break an answer goes
-into that check.
-
-**git children** go through `gitstore.Runner.Run`, or `gitstore.Whole` for one that is streamed: the daemon
-is process 1 of its container, so what a child leaves behind stays. One mirror has one writer, the job of
-`gitsync.Queue`; `Store.Sync` and `Store.Remove` are called from nowhere else.
+**git children** go through `gitstore.Runner.Run`: the daemon is process 1 of its container, so what
+a child leaves behind stays. One mirror has one writer, the job of `gitsync.Queue`; `Store.Sync` and
+`Store.Remove` are called from nowhere else. The git part syncs bare mirrors on disk and does not
+serve `/git/` over HTTP.
 
 **Secrets**: the client secret is a `logging.Secret`; a token is never logged, never in an error and
 never in a child's arguments. Errors about the token endpoint do not quote its answer.

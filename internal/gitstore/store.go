@@ -28,16 +28,13 @@
 //
 // # What a reader may rely on
 //
-// Whoever runs git on a mirror (the git part's HTTP side) needs no lock, and
-// must expect this beside it:
+// Readers of a mirror on disk (workspaces hardlinking packs, release containers
+// mounting objects read-only) need no lock, and must expect this beside them:
 //
 //   - A fetch: refs change one by one, objects come before the ref that needs them.
 //   - git's upkeep: packs below 100 MB are replaced by others with the same objects.
 //   - The mirror's end. It leaves its name in one step, so it is found whole or
-//     not at all, but a git that already runs in it loses its files and fails. Its
-//     client must then not be told that the answer was complete.
-//
-// Ask Held (or gitsync.Node.Servable) for every request anew.
+//     not at all, but a reader that already opened it loses its files.
 //
 // # After a power cut
 //

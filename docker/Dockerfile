@@ -61,10 +61,9 @@ RUN binary=/out/qits-mirror-node; \
     echo "qits-mirror-node built: $printed, $(sha256sum "$binary" | cut -d' ' -f1)"
 
 # --- image: THE ARTIFACT, AND THE DEFAULT (LAST) STAGE ------------------------------------------
-# Alpine, because the mirror shells `git` for every clone, fetch and served request. `git-daemon` is
-# the package that carries git-http-backend, which `git` does not; without it every request the
-# mirror serves answers 500, so the RUN asserts it is there. The CA bundle is asserted too: the Go
-# binary reads the system's roots at run time, where the Java native image carried its own.
+# Alpine, because the mirror shells `git` for every clone, fetch and upkeep. The CA bundle is
+# asserted: the Go binary reads the system's roots at run time, where the Java native image carried
+# its own.
 #
 # 3.22 AND NOT NEWER without a ticket of its own: a node can go back to an older version of this
 # image, and a newer git could write a repository the older one cannot read. A bare Docker Hub name on purpose, as in the Java
@@ -79,8 +78,7 @@ RUN binary=/out/qits-mirror-node; \
 # without it Docker Engine 25 and 26 make the first check only after --interval. It counts within
 # --start-period alone; a mirror that needs longer is then checked every --interval.
 FROM alpine:3.22 AS image
-RUN apk add --no-cache git git-daemon \
- && test -x "$(git --exec-path)/git-http-backend" \
+RUN apk add --no-cache git \
  && test -s /etc/ssl/certs/ca-certificates.crt \
  && addgroup -S -g 10001 qits-mirror \
  && adduser -S -D -u 10001 -G qits-mirror -h /home/qits-mirror qits-mirror \

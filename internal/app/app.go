@@ -1,6 +1,5 @@
 // Package app wires the mirror: which parts exist, what answers on the two
-// listeners, and the order in which everything starts and stops. Java: Main.run
-// and the dispatch of GitHttpServer.
+// listeners, and the order in which everything starts and stops. Java: Main.run.
 //
 // # Start
 //
@@ -23,7 +22,6 @@
 //   - images: fills end, and the image listener is closed at once;
 //   - inventory: up to 2 s;
 //   - artifacts: up to 2 s, then it has told whoever waited that it is stopping;
-//   - git over HTTP: up to gitLimit, for a git that must be killed;
 //   - git sync: the event stream first, up to streamLimit, because it is what asks
 //     for syncs; then the syncs, up to gitLimit;
 //   - the watch over the name servers: at once, also in the middle of a check, and up
@@ -52,7 +50,6 @@ import (
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/buildinfo"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/doors"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/events"
-	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/githttp"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/gitstore"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/gitsync"
 	"qits.wohlben.eu/qits-mirror-node-godaemon/internal/images"
@@ -97,10 +94,9 @@ type App struct {
 	main, image *listener
 }
 
-// gitPart is the git sync and its HTTP side.
+// gitPart is the git sync and its event stream.
 type gitPart struct {
 	node     *gitsync.Node
-	http     *githttp.Server
 	follower *events.Follower
 
 	unfollow context.CancelFunc
@@ -145,9 +141,7 @@ func New(s settings.Settings, watch names.Watch, log *slog.Logger) (*App, error)
 	a := &App{settings: s, watch: watch, log: log}
 	var err error
 	if s.Git {
-		if a.git, err = newGitPart(s, client, tokens, log); err != nil {
-			return nil, err
-		}
+		a.git = newGitPart(s, client, tokens, log)
 	}
 	if s.Artifacts {
 		if a.artifacts, err = artifacts.New(artifacts.Config{Store: artifactStore, Registry: s.RegistryURL,
@@ -167,18 +161,14 @@ func New(s settings.Settings, watch names.Watch, log *slog.Logger) (*App, error)
 	return a, nil
 }
 
-func newGitPart(s settings.Settings, client *http.Client, tokens *token.Source, log *slog.Logger) (*gitPart, error) {
+func newGitPart(s settings.Settings, client *http.Client, tokens *token.Source, log *slog.Logger) *gitPart {
 	git := gitstore.NewRunner("git", gitstore.Environment(os.LookupEnv), gitstore.Timeout)
 	store := gitstore.New(gitstore.Config{DataDir: s.DataDir, GithostURL: s.GithostURL, Git: git, Tokens: tokens, Log: log})
 	directory := platform.NewDirectory(platform.Config{Client: client, ProjectsURL: s.ProjectsURL,
 		GithostURL: s.GithostAPIURL(), Tokens: tokens, Log: log})
 	node := gitsync.NewNode(gitsync.Config{List: directory.List, Store: store, Parallelism: s.SyncParallelism, Log: log})
-	server, err := githttp.New(githttp.Config{DataDir: s.DataDir, Servable: node.Servable, Git: git, Log: log})
-	if err != nil {
-		return nil, fmt.Errorf("the data directory %s cannot be used (%w)", s.DataDir, err)
-	}
 	follower := events.NewFollower(events.Config{Client: client, EventsURL: s.EventsURL, Tokens: tokens, Listener: node, Log: log})
-	return &gitPart{node: node, http: server, follower: follower}, nil
+	return &gitPart{node: node, follower: follower}
 }
 
 func (g *gitPart) start() {
@@ -204,14 +194,14 @@ func (g *gitPart) stop() bool {
 	return g.node.Stop(gitLimit) && ended
 }
 
-// Listen binds the listeners, git's and artifacts' first. Its error is a
-// sentence for a port that cannot be bound (exit 1); nothing is bound then.
+// Listen binds the listeners, main first. Its error is a sentence for a port
+// that cannot be bound (exit 1); nothing is bound then.
 func (a *App) Listen() error {
 	s := a.settings
 	var parts doors.Parts
-	var git, proxy http.Handler // nil for a part that is off
+	var proxy http.Handler // nil when artifacts is off
 	if a.git != nil {
-		parts.Git, git = a.git.node.NotReadyBecause, a.git.http
+		parts.Git = a.git.node.NotReadyBecause
 	}
 	if a.artifacts != nil {
 		parts.Artifacts, proxy = a.artifacts.NotReady, a.artifacts
@@ -220,16 +210,13 @@ func (a *App) Listen() error {
 		parts.Images = a.images.WhyNotReady
 	}
 	var err error
-	if git != nil || proxy != nil {
-		if a.main, err = a.bind(s.BindAddress, s.Port, mainHandler(parts, git, proxy)); err != nil {
+	if a.git != nil || a.artifacts != nil {
+		if a.main, err = a.bind(s.BindAddress, s.Port, mainHandler(parts, proxy)); err != nil {
 			return err
 		}
-		serving := ""
-		if s.Git {
-			serving += " git-upload-pack"
-		}
+		serving := " readiness doors"
 		if s.Artifacts {
-			serving += " artifacts"
+			serving = " artifacts"
 		}
 		a.log.Info(fmt.Sprintf("serving%s on %s:%d; /ready answers 503 until every part that is on is ready",
 			serving, s.BindAddress, s.Port))
@@ -350,11 +337,6 @@ func (a *App) stop() {
 	}
 	if a.git != nil {
 		parts.Go(func() {
-			if !a.git.http.Stop(gitLimit) {
-				a.log.Warn("a git that served a client did not end in time")
-			}
-		})
-		parts.Go(func() {
 			if !a.git.stop() {
 				a.log.Warn("the git sync did not end in time")
 			}
@@ -392,9 +374,8 @@ func withDoors(parts doors.Parts, next http.Handler) http.Handler {
 	})
 }
 
-// mainHandler is the listener that git and artifacts share; nil is a part that
-// is off.
-func mainHandler(parts doors.Parts, git, artifacts http.Handler) http.Handler {
+// mainHandler is the main listener: doors, and artifacts when on.
+func mainHandler(parts doors.Parts, artifacts http.Handler) http.Handler {
 	return withDoors(parts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := stream.RawTarget(r).Path
 		switch {
@@ -404,15 +385,9 @@ func mainHandler(parts doors.Parts, git, artifacts http.Handler) http.Handler {
 				return
 			}
 			artifacts.ServeHTTP(w, r)
-		case strings.HasPrefix(path, "/git/"):
-			if git == nil {
-				stream.Plain(w, r, http.StatusNotFound, "the git part of this mirror is off\n")
-				return
-			}
-			git.ServeHTTP(w, r)
 		default:
 			stream.Plain(w, r, http.StatusForbidden,
-				"this mirror serves /git/, /artifacts/, /npm/npmjs/, /ready and /live, and nothing else\n")
+				"this mirror serves /artifacts/, /npm/npmjs/, /ready and /live, and nothing else\n")
 		}
 	}))
 }

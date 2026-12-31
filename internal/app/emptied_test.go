@@ -73,7 +73,10 @@ func TestAnEmptiedMirrorIsClonedAgainAtTheStart(t *testing.T) {
 			m := w.start()
 			m.awaitDoor("/ready/git", "not ready: initial sync: 1 of 2 repositories held\n")
 			expect(t, m.main, "/ready/git", 503, "not ready: initial sync: 1 of 2 repositories held\n")
-			expect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack", 404, "this mirror does not hold demo/alpha\n")
+			expect(t, m.main, "/git/demo/alpha/info/refs?service=git-upload-pack", 403, nothingElse)
+			if _, err := os.Stat(mirror); !os.IsNotExist(err) {
+				t.Errorf("damaged mirror still exists: %v", err)
+			}
 			w.toPlatform.release("/git/")
 			m.awaitReady()
 
@@ -82,7 +85,7 @@ func TestAnEmptiedMirrorIsClonedAgainAtTheStart(t *testing.T) {
 				t.Errorf("the mirror has\n%s\nthe githost\n%s", got, want)
 			}
 			clone := t.TempDir()
-			standin.Git(t, clone, "clone", "--quiet", m.gitURL("alpha"), "alpha")
+			standin.Git(t, clone, "clone", "--quiet", mirror, "alpha")
 			if got := standin.Git(t, clone+"/alpha", "rev-parse", "HEAD"); got != commit {
 				t.Errorf("a clone has %s, not %s", got, commit)
 			}

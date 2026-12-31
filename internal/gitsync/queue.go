@@ -10,13 +10,13 @@
 //     read again.
 //   - A repository that was archived, renamed or deleted: the listing is read.
 //   - A clone or a fetch that failed: again after 30 s, doubling to 5 min, until
-//     one succeeds. After a failed fetch the mirror goes on serving what it has,
+//     one succeeds. After a failed fetch the mirror keeps what it has on disk,
 //     and the part stays ready: one repository that is a little behind is no reason
 //     to keep every build from the node.
 //
 // Each reading of the listing clones what is not held, syncs what is new to the
 // listing, and removes the mirrors that platform.Catalog.Removable lets go.
-// While the listing cannot be read, nothing is removed and all is served.
+// While the listing cannot be read, nothing is removed.
 //
 // # Wiring
 //
@@ -27,9 +27,8 @@
 //	cancel()                           // the stream first, and wait for Run
 //	node.Stop(limit)                   // ends git, then waits
 //
-// The git part's door is Node.NotReadyBecause, its resolver Node.Servable. Ask
-// Servable for each request; gitstore's package comment says what a reader may
-// rely on while a mirror changes.
+// The git part's door is Node.NotReadyBecause. gitstore's package comment says
+// what a reader on disk may rely on while a mirror changes.
 package gitsync
 
 import (
