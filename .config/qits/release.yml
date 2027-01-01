@@ -12,6 +12,7 @@ artifacts:
     name: qits/qits-mirror-node-go
     sbom: .sbom/sbom.json
     build:
+      dockerfile: docker/Dockerfile
       args:
         QITS_VERSION: "${VERSION}"
 
